@@ -4,6 +4,8 @@
 
 [English README](./README.md)
 
+![Mosen Code CLI — Monolith Editorial 终端界面（深色 / 浅色双主题）](./docs/mosen-cli-preview.png)
+
 Mosen Harness 专为真实多轮编码与生产级 Agent 负载打造——解决真实场景中 60%–80% 的耗时、Token 浪费与翻车痛点：流式吐字干等工具启动、工具瞬态超时或参数小错白烧整轮模型、超大日志淹没上下文或截丢报错行、以及模型陷入死循环空转。
 
 ---
@@ -21,9 +23,9 @@ Mosen Harness 专为真实多轮编码与生产级 Agent 负载打造——解�
    - 跨轮次识别重复失败、滑窗频发失败、连续错误与 A-B-A-B 振荡（绝不误伤同轮并行调用）；首击注入不破坏前缀缓存的恢复引导，持续空转时干净停止（`stopReason: "thrashing"`）。
 5. **前缀缓存友好型上下文优化 + 大输出外置（ContextOptimizer & ToolOutputStore）**
    - 严守“只投影不改原文”原则（检查点与会话记录 100% 无损）；按步进水位折叠旧工具返回锁死 KV 前缀缓存；超大日志外置存储并同时识别真实换行与 JSON 转义 `\\n` 保留 `ERROR` 诊断行，配套 `read_tool_output` 工具按需切片回读。
-6. **原生多轮前软熔断（`beforeModelCall`）+ 类 Claude Code 终端体验（`mosen`）**
+6. **原生多轮前软熔断（`beforeModelCall`）+ Monolith Editorial 极简刊物风终端（`mosen`）**
    - 每轮调用模型前可动态裁剪 `maxOutputTokens` 或干净软停（`stopReason: "budget"`）；
-   - `@mosen/cli` 提供黑白墨水风终端界面、彩色 Diff 审批卡片、中文双宽精准光标编辑、`/model` `/thinking` `/metrics` `/resume` 全套斜杠命令，兼容 Claude Code 环境变量与配置习惯。
+   - `@mosen/cli` 采用零方框瑞士刊物排版 + 陶土暖橙单强调色（深色/浅色终端自动适配 + `/theme` 切换），具备左侧 `▌` 引文对话流、右对齐毫秒级并发工具时间线（流式抢跑 `⚡` 标注）、真实 LCS Hunk Diff 审批卡、语法高亮代码块与 Markdown 表格渲染、键入 `/` 实时下拉命令面板与可搜索 `/model` 切换器。
 
 ---
 

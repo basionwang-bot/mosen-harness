@@ -102,8 +102,24 @@ export async function detectGitBranch(cwd: string): Promise<string | undefined> 
   }
 }
 
+export async function detectGitInfo(cwd: string): Promise<{ branch?: string; dirty?: boolean }> {
+  const branch = await detectGitBranch(cwd);
+  if (!branch) return {};
+  try {
+    const { stdout } = await execFileAsync("git", ["status", "--porcelain"], {
+      cwd,
+      timeout: 1000,
+    });
+    return { branch, dirty: stdout.trim().length > 0 };
+  } catch {
+    return { branch };
+  }
+}
+
 export interface CliToolMetadata {
   mutating: boolean;
+  verb: string;
+  targetLabel: (args: Record<string, unknown>) => string;
   displayLabel: (args: Record<string, unknown>) => string;
   previewApproval?: (
     cwd: string,
@@ -114,34 +130,51 @@ export interface CliToolMetadata {
 export const CLI_TOOL_META: Record<string, CliToolMetadata> = {
   read_file: {
     mutating: false,
+    verb: "READ",
+    targetLabel: (a) => String(a.path ?? ""),
     displayLabel: (a) => `Read(${String(a.path ?? "")})`,
   },
   list_dir: {
     mutating: false,
+    verb: "LIST",
+    targetLabel: (a) => String(a.path ?? "."),
     displayLabel: (a) => `List(${String(a.path ?? ".")})`,
   },
   glob_files: {
     mutating: false,
+    verb: "GLOB",
+    targetLabel: (a) => String(a.pattern ?? "*"),
     displayLabel: (a) => `Glob(${String(a.pattern ?? "*")})`,
   },
   grep_search: {
     mutating: false,
+    verb: "GREP",
+    targetLabel: (a) =>
+      `${JSON.stringify(String(a.pattern ?? ""))}${a.path ? ` in ${String(a.path)}` : ""}`,
     displayLabel: (a) => `Grep(${JSON.stringify(String(a.pattern ?? ""))})`,
   },
   git_status: {
     mutating: false,
+    verb: "GIT",
+    targetLabel: () => "status",
     displayLabel: () => "Git(status)",
   },
   git_diff: {
     mutating: false,
+    verb: "GIT",
+    targetLabel: (a) => `diff${a.path ? ` ${String(a.path)}` : ""}`,
     displayLabel: (a) => `Git(diff${a.path ? ` ${String(a.path)}` : ""})`,
   },
   read_tool_output: {
     mutating: false,
+    verb: "OUT",
+    targetLabel: (a) => String(a.ref ?? ""),
     displayLabel: (a) => `ReadOutput(${String(a.ref ?? "")})`,
   },
   edit_file: {
     mutating: true,
+    verb: "EDIT",
+    targetLabel: (a) => String(a.path ?? ""),
     displayLabel: (a) => `Edit(${String(a.path ?? "")})`,
     previewApproval: (cwd, a) => {
       const target = resolveSafePath(cwd, String(a.path ?? ""));
@@ -171,6 +204,8 @@ export const CLI_TOOL_META: Record<string, CliToolMetadata> = {
   },
   write_file: {
     mutating: true,
+    verb: "WRITE",
+    targetLabel: (a) => String(a.path ?? ""),
     displayLabel: (a) => `Write(${String(a.path ?? "")})`,
     previewApproval: (cwd, a) => {
       const target = resolveSafePath(cwd, String(a.path ?? ""));
@@ -178,7 +213,7 @@ export const CLI_TOOL_META: Record<string, CliToolMetadata> = {
       const oldText = existed ? readFileSync(target, "utf8").slice(0, 2000) : "";
       const newText = String(a.content ?? "").slice(0, 2000);
       return {
-        summary: `${existed ? "Overwrite" : "Create"} ${relPath(cwd, target)} (${String(a.content ?? "").length} chars)`,
+        summary: `${existed ? "Overwrite" : "Create"} ${relPath(cwd, target)}`,
         ...(existed ? { oldText } : {}),
         newText,
       };
@@ -186,6 +221,11 @@ export const CLI_TOOL_META: Record<string, CliToolMetadata> = {
   },
   bash: {
     mutating: true,
+    verb: "BASH",
+    targetLabel: (a) =>
+      String(a.command ?? "")
+        .replace(/\s+/g, " ")
+        .trim(),
     displayLabel: (a) => {
       const cmd = String(a.command ?? "")
         .replace(/\s+/g, " ")
@@ -196,7 +236,7 @@ export const CLI_TOOL_META: Record<string, CliToolMetadata> = {
       const cmd = String(a.command ?? "");
       const danger = isDangerousCommand(cmd);
       return {
-        summary: `Run shell command: ${cmd}`,
+        summary: cmd,
         ...(danger
           ? { warning: "Potentially destructive command detected — review carefully!" }
           : {}),
@@ -581,14 +621,22 @@ export function createCliTools(
         ? content.split(oldStr).join(newStr)
         : content.replace(oldStr, newStr);
       writeFileSync(target, updated, "utf8");
+      const oldLineCount = oldStr.split("\n").length;
+      const newLineCount = newStr.split("\n").length;
+      const mult = params.replace_all ? occurrences : 1;
       return {
         content: [
           {
             type: "text",
-            text: `Updated ${relPath(cwd, target)} (${params.replace_all ? occurrences : 1} replacement${occurrences > 1 && params.replace_all ? "s" : ""}).`,
+            text: `Updated ${relPath(cwd, target)} (${mult} replacement${mult > 1 ? "s" : ""}).`,
           },
         ],
-        details: { path: relPath(cwd, target), replacements: params.replace_all ? occurrences : 1 },
+        details: {
+          path: relPath(cwd, target),
+          replacements: mult,
+          added: newLineCount * mult,
+          removed: oldLineCount * mult,
+        },
       };
     },
   };
@@ -614,9 +662,10 @@ export function createCliTools(
       mkdirSync(path.dirname(target), { recursive: true });
       const text = String(params.content ?? "");
       writeFileSync(target, text, "utf8");
+      const lineCount = text.length > 0 ? text.split("\n").length : 0;
       return {
         content: [{ type: "text", text: `Wrote ${relPath(cwd, target)} (${text.length} chars).` }],
-        details: { path: relPath(cwd, target), chars: text.length },
+        details: { path: relPath(cwd, target), chars: text.length, lines: lineCount },
       };
     },
   };

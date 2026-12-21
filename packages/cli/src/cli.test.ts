@@ -8,7 +8,16 @@ import { MosenAgentLoop } from "@mosen/harness";
 import { describe, expect, it } from "vitest";
 import { resolveCliConfig } from "./config.js";
 import { FileToolOutputStore } from "./session.js";
-import { displayWidth, renderSimpleDiff, stripAnsi } from "./theme.js";
+import {
+  computeDiffStats,
+  detectTerminalTheme,
+  displayWidth,
+  renderSimpleDiff,
+  renderToolRow,
+  renderUserQuote,
+  StreamingMarkdownPrinter,
+  stripAnsi,
+} from "./theme.js";
 import { createCliTools, isDangerousCommand } from "./tools.js";
 
 const FIXTURE_MODEL: Model<any> = {
@@ -100,13 +109,61 @@ describe("@mosen/cli core modules", () => {
     }
   });
 
-  it("computes accurate CJK double-width columns and clean unified diffs", () => {
+  it("computes accurate CJK double-width columns, LCS hunk diffs, and editorial Markdown", () => {
     expect(displayWidth("hello")).toBe(5);
     expect(displayWidth("你好Mosen")).toBe(9);
-    const diff = renderSimpleDiff("line1\nconst a = 1;\nline3", "line1\nconst a = 2;\nline3");
+
+    // Distant edits produce collapsed `···` hunk separator instead of false-red middle
+    const oldDoc = Array.from({ length: 12 }, (_, i) => `const v${i + 1} = ${i + 1};`).join("\n");
+    const newDoc = oldDoc
+      .replace("const v2 = 2;", "const v2 = 20;")
+      .replace("const v11 = 11;", "const v11 = 110;");
+    const diff = renderSimpleDiff(oldDoc, newDoc, 24, 1);
     const plain = diff.map(stripAnsi).join("\n");
-    expect(plain).toContain("-   2 │ const a = 1;");
-    expect(plain).toContain("+   2 │ const a = 2;");
+    expect(plain).toContain("-   2 │ const v2 = 2;");
+    expect(plain).toContain("+   2 │ const v2 = 20;");
+    expect(plain).toContain("···");
+    expect(plain).toContain("-  11 │ const v11 = 11;");
+    expect(plain).toContain("+  11 │ const v11 = 110;");
+    expect(computeDiffStats(oldDoc, newDoc)).toEqual({ added: 2, removed: 2 });
+
+    // Streaming Markdown table + code block + user quote + tool row
+    const md = new StreamingMarkdownPrinter();
+    let rendered = "";
+    md.push(
+      "# Heading\n\n| Name | Latency |\n|---|---:|\n| Mosen | 11.9s |\n\n```ts\nconst x = 42;\n```\n",
+      (s) => {
+        rendered += s;
+      },
+    );
+    md.flush((s) => {
+      rendered += s;
+    });
+    const plainMd = stripAnsi(rendered);
+    expect(plainMd).toContain("▌ Heading");
+    expect(plainMd).toContain("Mosen");
+    expect(plainMd).toContain("11.9s");
+    expect(plainMd).toContain("│ const x = 42;");
+
+    const quote = stripAnsi(renderUserQuote("Fix rate-limit bug", 60));
+    expect(quote).toBe("▌ Fix rate-limit bug");
+    const toolRow = stripAnsi(
+      renderToolRow({
+        verb: "read",
+        target: "src/app.ts",
+        meta: "42 lines",
+        durationMs: 12,
+        speculative: true,
+        width: 72,
+      }),
+    );
+    expect(toolRow).toContain("READ");
+    expect(toolRow).toContain("src/app.ts");
+    expect(toolRow).toContain("⚡");
+    expect(toolRow).toContain("✓");
+
+    expect(detectTerminalTheme({ COLORFGBG: "0;15" })).toBe("light");
+    expect(detectTerminalTheme({ MOSEN_THEME: "dark" })).toBe("dark");
     expect(isDangerousCommand("rm -rf /")).toBe(true);
     expect(isDangerousCommand("pnpm test")).toBe(false);
   });

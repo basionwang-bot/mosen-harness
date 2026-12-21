@@ -1,12 +1,29 @@
 import readline from "node:readline";
-import { displayWidth, hairline, ink, terminalWidth } from "./theme.js";
+import {
+  displayWidth,
+  hairline,
+  ink,
+  padEndDisplay,
+  renderUserQuote,
+  spreadLine,
+  terminalWidth,
+  truncateDisplay,
+} from "./theme.js";
+
+export interface SlashCommandItem {
+  name: string;
+  description: string;
+}
 
 export interface PromptReadOptions {
   statusHint: string;
+  rightHint?: string;
   history: readonly string[];
-  slashCommands: readonly string[];
+  slashCommands: readonly (string | SlashCommandItem)[];
   mask?: boolean;
   placeholder?: string;
+  /** Render submitted user message with Monolith `▌` editorial rail (default true when unmasked). */
+  editorialEcho?: boolean;
 }
 
 export interface SelectOption<T extends string> {
@@ -16,10 +33,23 @@ export interface SelectOption<T extends string> {
   hint?: string;
 }
 
+export interface SelectOptionConfig {
+  defaultIndex?: number;
+  maxVisible?: number;
+  searchable?: boolean;
+  clearOnDone?: boolean;
+}
+
+function normalizeSlashCommands(items: readonly (string | SlashCommandItem)[]): SlashCommandItem[] {
+  return items.map((item) => (typeof item === "string" ? { name: item, description: "" } : item));
+}
+
 /**
- * Interactive single-line / backslash-multiline Claude Code-style prompt editor.
- * Supports accurate CJK double-width cursor movement, Up/Down history, Tab slash-command
- * completion, Ctrl+A/E/U/W editing, and clean Ctrl+C/Ctrl+D handling.
+ * Monolith Editorial prompt composer:
+ * - Box-less floating hairline layout with right-aligned micro metadata
+ * - Live interactive `/` command popover navigable with Up/Down + Tab/Enter
+ * - Accurate CJK double-width cursor tracking, Up/Down history, backslash multiline
+ * - Renders submitted messages cleanly with signature Warm Clay `▌` editorial rail
  */
 export async function readPromptInput(options: PromptReadOptions): Promise<string | null> {
   if (!process.stdin.isTTY) {
@@ -34,19 +64,20 @@ export async function readPromptInput(options: PromptReadOptions): Promise<strin
   }
 
   const width = terminalWidth();
+  const slashItems = normalizeSlashCommands(options.slashCommands);
   const lines: string[] = [];
 
   while (true) {
     const isContinuation = lines.length > 0;
     const line = await readSingleLine({
-      promptGlyph: isContinuation ? ink.dim("… ") : ink.accentBold("❯ "),
+      promptGlyph: isContinuation ? ink.dim("· ") : ink.accentBold("❯ "),
       prefixCols: 2,
-      statusHint: isContinuation ? "multiline mode · press Enter to submit" : options.statusHint,
+      statusHint: isContinuation ? "multiline · Enter submits · \\ continues" : options.statusHint,
+      rightHint: isContinuation ? "Ctrl+C clears" : (options.rightHint ?? "/help · Esc"),
       history: isContinuation ? [] : options.history,
-      slashCommands: isContinuation ? [] : options.slashCommands,
+      slashCommands: isContinuation ? [] : slashItems,
       mask: options.mask,
       placeholder: isContinuation ? undefined : options.placeholder,
-      showTopRule: !isContinuation,
       width,
     });
 
@@ -56,7 +87,18 @@ export async function readPromptInput(options: PromptReadOptions): Promise<strin
       continue;
     }
     lines.push(line);
-    return lines.join("\n");
+    const full = lines.join("\n");
+    const trimmed = full.trim();
+    if (trimmed.length > 0) {
+      if (options.mask) {
+        process.stdout.write(`${ink.accentBold("❯")} ${ink.muted("•".repeat(trimmed.length))}\n`);
+      } else if (options.editorialEcho !== false && !trimmed.startsWith("/")) {
+        process.stdout.write(`${renderUserQuote(trimmed, width)}\n`);
+      } else if (trimmed.startsWith("/")) {
+        process.stdout.write(`${ink.dim("›")} ${ink.accent(trimmed)}\n`);
+      }
+    }
+    return full;
   }
 }
 
@@ -64,11 +106,11 @@ async function readSingleLine(params: {
   promptGlyph: string;
   prefixCols: number;
   statusHint: string;
+  rightHint: string;
   history: readonly string[];
-  slashCommands: readonly string[];
+  slashCommands: readonly SlashCommandItem[];
   mask?: boolean;
   placeholder?: string;
-  showTopRule: boolean;
   width: number;
 }): Promise<string | null> {
   return new Promise((resolve) => {
@@ -84,14 +126,19 @@ async function readSingleLine(params: {
     let cursor = 0;
     let historyIdx = params.history.length;
     let draftBackup = "";
-    let hintLine = params.statusHint;
+    let popoverIndex = 0;
     let footerRendered = false;
     let cursorRowFromTop = 0;
     let totalRenderedInputRows = 1;
+    let renderedBelowRows = 0;
 
-    if (params.showTopRule) {
-      stdout.write(`${hairline(params.width)}\n`);
-    }
+    const matchingCommands = (): SlashCommandItem[] => {
+      if (params.mask || params.slashCommands.length === 0) return [];
+      const text = chars.join("");
+      if (!text.startsWith("/") || text.includes(" ")) return [];
+      const lower = text.toLowerCase();
+      return params.slashCommands.filter((c) => c.name.toLowerCase().startsWith(lower)).slice(0, 7);
+    };
 
     const render = () => {
       const text = chars.join("");
@@ -106,24 +153,43 @@ async function readSingleLine(params: {
           ? ink.dim(params.placeholder)
           : ink.primary(text);
 
-      // Build slash autocomplete suggestion hint when typing `/`
-      if (!params.mask && text.startsWith("/") && !text.includes(" ")) {
-        const matches = params.slashCommands.filter((c) => c.startsWith(text));
-        hintLine =
-          matches.length > 0
-            ? `${ink.accent("Tab:")} ${matches.slice(0, 6).join("  ")}`
-            : params.statusHint;
-      } else {
-        hintLine = params.statusHint;
-      }
+      const matches = matchingCommands();
+      if (popoverIndex >= matches.length) popoverIndex = Math.max(0, matches.length - 1);
 
       if (footerRendered) {
         if (cursorRowFromTop > 0) stdout.write(`\x1b[${cursorRowFromTop}A`);
         stdout.write("\r\x1b[J");
       }
+
       stdout.write(`${params.promptGlyph}${shown}\n`);
       stdout.write(`${hairline(params.width)}\n`);
-      stdout.write(`  ${ink.dim(hintLine)}`);
+
+      if (matches.length > 0) {
+        for (let i = 0; i < matches.length; i += 1) {
+          const item = matches[i]!;
+          const active = i === popoverIndex;
+          const caret = active ? ink.accentBold("❯") : " ";
+          const namePad = padEndDisplay(item.name, 14);
+          const nameStyled = active ? ink.accentBold(namePad) : ink.secondary(namePad);
+          const descMax = Math.max(16, params.width - 20);
+          const descStyled = item.description
+            ? active
+              ? ink.primary(truncateDisplay(item.description, descMax))
+              : ink.muted(truncateDisplay(item.description, descMax))
+            : "";
+          const suffix = i < matches.length - 1 ? "\n" : "";
+          stdout.write(`  ${caret} ${nameStyled}${descStyled}${suffix}`);
+        }
+        renderedBelowRows = 1 + matches.length;
+      } else {
+        const footer = spreadLine(
+          ink.dim(params.statusHint),
+          ink.dim(params.rightHint),
+          params.width,
+        );
+        stdout.write(footer);
+        renderedBelowRows = 2;
+      }
       footerRendered = true;
 
       const totalCols = params.prefixCols + displayWidth(plainShown);
@@ -133,52 +199,64 @@ async function readSingleLine(params: {
       cursorRowFromTop = Math.floor(cursorCols / params.width);
       const colInRow = cursorCols % params.width;
 
-      // Move from hint line (2 rows below last input row) up to cursor's exact row & col
-      const rowsUp = 2 + (totalRenderedInputRows - 1 - cursorRowFromTop);
+      const rowsUp = renderedBelowRows + (totalRenderedInputRows - 1 - cursorRowFromTop);
       stdout.write(`\x1b[${rowsUp}A\r`);
       if (colInRow > 0) stdout.write(`\x1b[${colInRow}C`);
     };
 
-    const cleanup = (result: string | null, echoFinal: boolean) => {
+    const cleanup = (result: string | null) => {
       stdin.off("keypress", onKeypress);
       if (stdin.isTTY) stdin.setRawMode(Boolean(prevRaw));
       stdin.pause();
 
-      // Clear the temporary input + bottom rule + hint cleanly after submit
       if (footerRendered) {
         if (cursorRowFromTop > 0) stdout.write(`\x1b[${cursorRowFromTop}A`);
         stdout.write("\r\x1b[J");
-        if (echoFinal && result !== null) {
-          const shown = params.mask ? "•".repeat(result.length) : result;
-          stdout.write(`${params.promptGlyph}${ink.primary(shown)}\n`);
-        }
       }
       resolve(result);
     };
 
     const onKeypress = (str: string | undefined, key: readline.Key) => {
+      const matches = matchingCommands();
+
       if (key.ctrl && key.name === "c") {
         if (chars.length > 0) {
           chars = [];
           cursor = 0;
+          popoverIndex = 0;
           render();
           return;
         }
-        cleanup(null, false);
+        cleanup(null);
         return;
       }
       if (key.ctrl && key.name === "d" && chars.length === 0) {
-        cleanup(null, false);
+        cleanup(null);
+        return;
+      }
+      if (key.name === "escape") {
+        if (chars.length > 0) {
+          chars = [];
+          cursor = 0;
+          popoverIndex = 0;
+          render();
+        }
         return;
       }
       if (key.name === "return" || key.name === "enter") {
-        cleanup(chars.join(""), true);
+        const current = chars.join("");
+        if (matches.length > 0 && current !== matches[popoverIndex]!.name) {
+          cleanup(matches[popoverIndex]!.name);
+          return;
+        }
+        cleanup(current);
         return;
       }
       if (key.name === "backspace") {
         if (cursor > 0) {
           chars.splice(cursor - 1, 1);
           cursor -= 1;
+          popoverIndex = 0;
           render();
         }
         return;
@@ -186,6 +264,7 @@ async function readSingleLine(params: {
       if (key.name === "delete") {
         if (cursor < chars.length) {
           chars.splice(cursor, 1);
+          popoverIndex = 0;
           render();
         }
         return;
@@ -217,6 +296,7 @@ async function readSingleLine(params: {
       if (key.ctrl && key.name === "u") {
         chars = chars.slice(cursor);
         cursor = 0;
+        popoverIndex = 0;
         render();
         return;
       }
@@ -226,21 +306,34 @@ async function readSingleLine(params: {
         while (start > 0 && chars[start - 1] !== " ") start -= 1;
         chars.splice(start, cursor - start);
         cursor = start;
+        popoverIndex = 0;
         render();
         return;
       }
-      if (key.name === "up" && params.history.length > 0) {
-        if (historyIdx === params.history.length) draftBackup = chars.join("");
-        if (historyIdx > 0) {
-          historyIdx -= 1;
-          chars = [...(params.history[historyIdx] ?? "")];
-          cursor = chars.length;
+      if (key.name === "up") {
+        if (matches.length > 0) {
+          popoverIndex = (popoverIndex - 1 + matches.length) % matches.length;
           render();
+          return;
+        }
+        if (params.history.length > 0) {
+          if (historyIdx === params.history.length) draftBackup = chars.join("");
+          if (historyIdx > 0) {
+            historyIdx -= 1;
+            chars = [...(params.history[historyIdx] ?? "")];
+            cursor = chars.length;
+            render();
+          }
         }
         return;
       }
-      if (key.name === "down" && params.history.length > 0) {
-        if (historyIdx < params.history.length) {
+      if (key.name === "down") {
+        if (matches.length > 0) {
+          popoverIndex = (popoverIndex + 1) % matches.length;
+          render();
+          return;
+        }
+        if (params.history.length > 0 && historyIdx < params.history.length) {
           historyIdx += 1;
           const nextText =
             historyIdx === params.history.length ? draftBackup : (params.history[historyIdx] ?? "");
@@ -251,14 +344,12 @@ async function readSingleLine(params: {
         return;
       }
       if (key.name === "tab" && !params.mask) {
-        const text = chars.join("");
-        if (text.startsWith("/") && !text.includes(" ")) {
-          const matches = params.slashCommands.filter((c) => c.startsWith(text));
-          if (matches.length === 1) {
-            chars = [...`${matches[0]!} `];
-            cursor = chars.length;
-            render();
-          }
+        if (matches.length > 0) {
+          const picked = matches[popoverIndex]!.name;
+          chars = [...`${picked} `];
+          cursor = chars.length;
+          popoverIndex = 0;
+          render();
         }
         return;
       }
@@ -267,6 +358,7 @@ async function readSingleLine(params: {
         if (inserted.length > 0) {
           chars.splice(cursor, 0, ...inserted);
           cursor += inserted.length;
+          popoverIndex = 0;
           render();
         }
       }
@@ -277,12 +369,28 @@ async function readSingleLine(params: {
   });
 }
 
-/** Interactive arrow-key + single-hotkey selector (for permissions, /model, and first-run setup). */
+/**
+ * Monolith Editorial interactive selector:
+ * - Clean borderless vertical list with Warm Clay active caret
+ * - Viewport scrolling (`maxVisible`) for long lists (e.g. 17+ models)
+ * - Optional live type-to-filter search (`searchable: true`)
+ * - Single-key hotkeys (`y`/`a`/`n`) when not searching
+ */
 export async function selectOption<T extends string>(
   title: string,
   options: readonly SelectOption<T>[],
-  defaultIndex = 0,
+  defaultIndexOrConfig: number | SelectOptionConfig = 0,
 ): Promise<T> {
+  const cfg: SelectOptionConfig =
+    typeof defaultIndexOrConfig === "number"
+      ? { defaultIndex: defaultIndexOrConfig }
+      : defaultIndexOrConfig;
+
+  const defaultIndex = cfg.defaultIndex ?? 0;
+  const maxVisible = Math.max(4, cfg.maxVisible ?? 10);
+  const searchable = cfg.searchable ?? options.length > 10;
+  const clearOnDone = cfg.clearOnDone ?? true;
+
   if (!process.stdin.isTTY) {
     return options[defaultIndex]?.value ?? options[0]!.value;
   }
@@ -295,23 +403,72 @@ export async function selectOption<T extends string>(
     stdin.setRawMode(true);
     stdin.resume();
 
+    const width = terminalWidth();
+    let query = "";
     let selected = Math.max(0, Math.min(options.length - 1, defaultIndex));
+    let scrollOffset = 0;
     let drawnLines = 0;
 
+    const getFiltered = (): readonly SelectOption<T>[] => {
+      if (!searchable || !query.trim()) return options;
+      const q = query.trim().toLowerCase();
+      return options.filter(
+        (o) =>
+          o.label.toLowerCase().includes(q) ||
+          o.value.toLowerCase().includes(q) ||
+          (o.hint?.toLowerCase().includes(q) ?? false),
+      );
+    };
+
     const render = () => {
-      if (drawnLines > 0) {
-        stdout.write(`\x1b[${drawnLines}A`);
+      const list = getFiltered();
+      if (selected >= list.length) selected = Math.max(0, list.length - 1);
+      if (selected < scrollOffset) scrollOffset = selected;
+      if (selected >= scrollOffset + maxVisible) {
+        scrollOffset = Math.max(0, selected - maxVisible + 1);
       }
+
+      if (drawnLines > 0) {
+        stdout.write(`\x1b[${drawnLines}A\r\x1b[J`);
+      }
+
       const rows: string[] = [];
-      if (title) rows.push(`  ${ink.bold(title)}`);
-      options.forEach((opt, idx) => {
-        const active = idx === selected;
-        const bullet = active ? ink.accentBold("❯") : " ";
-        const keyTag = opt.hotkey ? ink.dim(`[${opt.hotkey}] `) : "";
-        const label = active ? ink.selectedBg(` ${opt.label} `) : ink.primary(opt.label);
-        const hint = opt.hint ? `  ${ink.dim(opt.hint)}` : "";
-        rows.push(`  ${bullet} ${keyTag}${label}${hint}`);
-      });
+      if (title) {
+        const rightMeta = searchable
+          ? ink.dim(query ? `filter: ${query}` : "type to filter · ↑↓ · Enter")
+          : ink.dim("↑↓ · Enter · Esc");
+        rows.push(spreadLine(`${ink.accentBold("▌")} ${ink.strong(title)}`, rightMeta, width));
+      } else if (searchable && query) {
+        rows.push(`  ${ink.muted("filter:")} ${ink.primary(query)}`);
+      }
+
+      if (scrollOffset > 0) {
+        rows.push(`  ${ink.dim(`↑ ${scrollOffset} more`)}`);
+      }
+
+      if (list.length === 0) {
+        rows.push(`  ${ink.muted("No matching options (Backspace to clear filter)")}`);
+      } else {
+        const visible = list.slice(scrollOffset, scrollOffset + maxVisible);
+        visible.forEach((opt, i) => {
+          const idx = scrollOffset + i;
+          const active = idx === selected;
+          const bullet = active ? ink.accentBold("❯") : " ";
+          const keyTag = opt.hotkey ? ink.dim(`${opt.hotkey} `) : "";
+          const hintStr = opt.hint ? ink.muted(truncateDisplay(opt.hint, 28)) : "";
+          const maxLabel = Math.max(20, width - 10 - (opt.hint ? displayWidth(hintStr) + 3 : 0));
+          const labelPlain = truncateDisplay(opt.label, maxLabel);
+          const labelStyled = active ? ink.selectedBg(` ${labelPlain} `) : ink.primary(labelPlain);
+          const left = `  ${bullet} ${keyTag}${labelStyled}`;
+          rows.push(hintStr ? spreadLine(left, hintStr, width) : left);
+        });
+      }
+
+      const below = Math.max(0, list.length - (scrollOffset + maxVisible));
+      if (below > 0) {
+        rows.push(`  ${ink.dim(`↓ ${below} more`)}`);
+      }
+
       for (const row of rows) {
         stdout.write(`\r\x1b[2K${row}\n`);
       }
@@ -322,33 +479,68 @@ export async function selectOption<T extends string>(
       stdin.off("keypress", onKey);
       stdin.setRawMode(Boolean(prevRaw));
       stdin.pause();
+      if (clearOnDone && drawnLines > 0) {
+        stdout.write(`\x1b[${drawnLines}A\r\x1b[J`);
+      }
       resolve(val);
     };
 
     const onKey = (str: string | undefined, key: readline.Key) => {
-      if (key.name === "up" || key.name === "k") {
-        selected = (selected - 1 + options.length) % options.length;
-        render();
+      const list = getFiltered();
+      if (key.name === "up" || (!searchable && key.name === "k")) {
+        if (list.length > 0) {
+          selected = (selected - 1 + list.length) % list.length;
+          render();
+        }
         return;
       }
-      if (key.name === "down" || key.name === "j") {
-        selected = (selected + 1) % options.length;
-        render();
+      if (key.name === "down" || (!searchable && key.name === "j")) {
+        if (list.length > 0) {
+          selected = (selected + 1) % list.length;
+          render();
+        }
         return;
       }
       if (key.name === "return" || key.name === "enter") {
-        done(options[selected]!.value);
+        if (list.length > 0) {
+          done(list[selected]!.value);
+        }
         return;
       }
       if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+        if (searchable && query.length > 0 && key.name === "escape") {
+          query = "";
+          selected = 0;
+          scrollOffset = 0;
+          render();
+          return;
+        }
         done(options[options.length - 1]!.value);
         return;
       }
-      if (str) {
-        const lower = str.toLowerCase();
-        const match = options.find((o) => o.hotkey?.toLowerCase() === lower);
-        if (match) {
-          done(match.value);
+      if (searchable && key.name === "backspace") {
+        if (query.length > 0) {
+          query = query.slice(0, -1);
+          selected = 0;
+          scrollOffset = 0;
+          render();
+        }
+        return;
+      }
+      if (str && !key.ctrl && !key.meta) {
+        if (!searchable) {
+          const lower = str.toLowerCase();
+          const match = options.find((o) => o.hotkey?.toLowerCase() === lower);
+          if (match) {
+            done(match.value);
+          }
+          return;
+        }
+        if (str.length === 1 && str >= " " && str !== "\x7f") {
+          query += str;
+          selected = 0;
+          scrollOffset = 0;
+          render();
         }
       }
     };

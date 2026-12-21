@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { LoopThinkingLevel } from "@mosen/harness";
+import type { ThemeMode } from "./theme.js";
 
 export type CliProviderPreset =
   | "deepseek"
@@ -32,6 +33,7 @@ export interface MosenCliSettings {
   maxTokens?: number;
   thinkingLevel?: LoopThinkingLevel;
   permissionMode?: "ask" | "auto";
+  theme?: ThemeMode;
   /** Optional curated model list displayed in `/model`. */
   models?: CustomModelOption[];
   /** Claude Code-compatible `env` block inside settings.json. */
@@ -45,6 +47,7 @@ export interface ResolvedCliConfig {
   baseUrl?: string;
   thinkingLevel: LoopThinkingLevel;
   permissionMode: "ask" | "auto";
+  theme: ThemeMode;
   configuredModels: CustomModelOption[];
   models: Models;
   model: Model<Api>;
@@ -255,6 +258,7 @@ export interface CliConfigOverrides {
   apiKey?: string;
   thinkingLevel?: LoopThinkingLevel;
   permissionMode?: "ask" | "auto";
+  theme?: ThemeMode;
 }
 
 function parseProviderAndModel(
@@ -418,6 +422,11 @@ export function resolveCliConfig(
       : "off"
     : "off";
 
+  const rawTheme =
+    overrides.theme ?? (mergedEnv.MOSEN_THEME as ThemeMode | undefined) ?? settings.theme;
+  const theme: ThemeMode =
+    rawTheme === "dark" || rawTheme === "light" || rawTheme === "auto" ? rawTheme : "auto";
+
   return {
     provider,
     modelId,
@@ -425,6 +434,7 @@ export function resolveCliConfig(
     ...(baseUrl ? { baseUrl } : {}),
     thinkingLevel,
     permissionMode: overrides.permissionMode ?? settings.permissionMode ?? "ask",
+    theme,
     configuredModels,
     models,
     model,

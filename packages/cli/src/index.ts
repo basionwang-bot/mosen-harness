@@ -1,6 +1,7 @@
 import type { LoopThinkingLevel } from "@mosen/harness";
 import { CLI_VERSION, runMosenCli } from "./app.js";
 import type { CliConfigOverrides } from "./config.js";
+import type { ThemeMode } from "./theme.js";
 
 function printHelp(): void {
   console.log(`Mosen Code v${CLI_VERSION} — Terminal coding agent powered by Mosen Harness v2
@@ -16,6 +17,7 @@ Options:
       --provider <name>           Override provider (deepseek, anthropic, openai, openrouter, google)
       --base-url <url>            Override API base URL
       --thinking <level>          Thinking depth: off | low | medium | high
+      --theme <mode>              Terminal theme: auto | dark | light
       --dangerously-skip-permissions  Auto-approve file edits and shell commands
   -v, --version                   Show CLI version
   -h, --help                      Show this help
@@ -82,6 +84,14 @@ function parseArgs(argv: readonly string[]): {
     }
     if (arg === "--thinking") {
       overrides.thinkingLevel = argv[i + 1] as LoopThinkingLevel | undefined;
+      i += 1;
+      continue;
+    }
+    if (arg === "--theme") {
+      const val = argv[i + 1];
+      if (val === "auto" || val === "dark" || val === "light") {
+        overrides.theme = val as ThemeMode;
+      }
       i += 1;
       continue;
     }

@@ -11,6 +11,7 @@ import {
   resolveCliConfig,
   saveGlobalSettings,
 } from "./config.js";
+import type { SlashCommandItem } from "./prompt-input.js";
 import { readPromptInput, selectOption } from "./prompt-input.js";
 import {
   FileToolOutputStore,
@@ -19,32 +20,42 @@ import {
   loadCliSession,
   saveCliSession,
 } from "./session.js";
+import type { ThemeMode } from "./theme.js";
 import {
+  computeDiffStats,
   formatDuration,
   formatTokens,
+  getResolvedTheme,
+  getThemeMode,
+  hairline,
   ink,
-  renderBox,
+  padEndDisplay,
+  renderEditorialSection,
   renderSimpleDiff,
+  renderToolRow,
   StreamingMarkdownPrinter,
+  setThemeMode,
+  spreadLine,
   terminalWidth,
   truncateDisplay,
 } from "./theme.js";
-import { CLI_TOOL_META, createCliTools, detectGitBranch } from "./tools.js";
+import { CLI_TOOL_META, createCliTools, detectGitInfo } from "./tools.js";
 
-export const CLI_VERSION = "0.1.0";
+export const CLI_VERSION = "0.2.0";
 
-const SLASH_COMMANDS = [
-  "/help",
-  "/model",
-  "/thinking",
-  "/metrics",
-  "/permissions",
-  "/sessions",
-  "/resume",
-  "/config",
-  "/clear",
-  "/exit",
-] as const;
+const SLASH_COMMANDS: readonly SlashCommandItem[] = [
+  { name: "/model", description: "Switch active model (searchable picker)" },
+  { name: "/thinking", description: "Adjust reasoning effort (off | low | medium | high)" },
+  { name: "/theme", description: "Switch terminal palette (auto | dark | light)" },
+  { name: "/metrics", description: "View Mosen Harness v2 speed & savings report" },
+  { name: "/permissions", description: "Toggle edit/bash confirmation (ask | auto)" },
+  { name: "/sessions", description: "List saved sessions in this directory" },
+  { name: "/resume", description: "Resume a saved session" },
+  { name: "/config", description: "Inspect or reconfigure provider credentials" },
+  { name: "/clear", description: "Start a clean session" },
+  { name: "/help", description: "Show commands and shortcuts" },
+  { name: "/exit", description: "Save session and quit" },
+];
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -57,7 +68,10 @@ class StatusSpinner {
 
   start(label: string): void {
     this.label = label;
-    if (this.active) return;
+    if (this.active) {
+      this.render();
+      return;
+    }
     this.startedAt = Date.now();
     this.active = true;
     this.render();
@@ -84,17 +98,23 @@ class StatusSpinner {
 
   private render(): void {
     if (!process.stdout.isTTY) return;
+    const width = terminalWidth();
     const glyph = ink.accent(SPINNER_FRAMES[this.frame]!);
     const secs = ((Date.now() - this.startedAt) / 1000).toFixed(1);
-    process.stdout.write(
-      `\r\x1b[2K${glyph} ${ink.muted(`${this.label} (${secs}s · Esc to stop)`)}`,
-    );
+    const left = `  ${glyph} ${ink.secondary(truncateDisplay(this.label, Math.max(24, width - 24)))}`;
+    const right = ink.dim(`${secs}s · Esc`);
+    process.stdout.write(`\r\x1b[2K${spreadLine(left, right, width)}`);
   }
 }
 
 function shortHome(dirPath: string): string {
   const home = homedir();
   return dirPath.startsWith(home) ? `~${dirPath.slice(home.length)}` : dirPath;
+}
+
+function shortThinking(level: LoopThinkingLevel): string {
+  if (level === "medium") return "med";
+  return level;
 }
 
 function buildSystemPrompt(cwd: string, branch?: string): string {
@@ -118,15 +138,14 @@ function buildSystemPrompt(cwd: string, branch?: string): string {
 async function runFirstTimeSetup(cwd: string): Promise<ResolvedCliConfig | undefined> {
   console.log("");
   console.log(
-    renderBox(
+    renderEditorialSection(
       [
-        `${ink.accentBold("✦ Mosen Code")}  ${ink.muted("First-run setup")}`,
-        ink.muted("No API key found in environment or ~/.mosen/settings.json."),
+        ink.secondary("No API key found in environment or ~/.mosen/settings.json."),
         ink.dim(
-          "Tip: Just like Claude Code, you can also set DEEPSEEK_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, or OPENROUTER_API_KEY.",
+          "You can also export DEEPSEEK_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, or OPENROUTER_API_KEY.",
         ),
       ],
-      { width: Math.min(terminalWidth(), 84) },
+      { title: "MOSEN // Setup", subtitle: "first run", showBottomRule: true },
     ),
   );
   console.log("");
@@ -138,37 +157,41 @@ async function runFirstTimeSetup(cwd: string): Promise<ResolvedCliConfig | undef
       label: p.label,
       hint: p.defaultModel,
     })),
+    { searchable: false },
   );
 
   const preset = PROVIDER_PRESETS.find((p) => p.id === provider)!;
   let baseUrl: string | undefined;
   if (provider === "openai-compatible") {
     const rawUrl = await readPromptInput({
-      statusHint: "Enter OpenAI-compatible base URL (e.g. https://api.example.com/v1)",
+      statusHint: "OpenAI-compatible base URL (e.g. https://api.example.com/v1)",
       history: [],
       slashCommands: [],
       placeholder: "https://api.example.com/v1",
+      editorialEcho: false,
     });
     if (!rawUrl?.trim()) return undefined;
     baseUrl = rawUrl.trim();
   }
 
   const rawKey = await readPromptInput({
-    statusHint: `Paste your ${preset.label} API key (saved with 0600 to ~/.mosen/settings.json)`,
+    statusHint: `${preset.label} API key · saved with 0600 to ~/.mosen/settings.json`,
     history: [],
     slashCommands: [],
     mask: true,
     placeholder: "sk-...",
+    editorialEcho: false,
   });
   if (!rawKey?.trim()) return undefined;
 
   let modelId = preset.defaultModel;
   if (provider === "openai-compatible") {
     const rawModel = await readPromptInput({
-      statusHint: "Enter default model ID for this endpoint",
+      statusHint: "Default model ID for this endpoint",
       history: [],
       slashCommands: [],
       placeholder: preset.defaultModel,
+      editorialEcho: false,
     });
     if (rawModel?.trim()) modelId = rawModel.trim();
   }
@@ -179,7 +202,9 @@ async function runFirstTimeSetup(cwd: string): Promise<ResolvedCliConfig | undef
     apiKey: rawKey.trim(),
     ...(baseUrl ? { baseUrl } : {}),
   });
-  console.log(`${ink.ok("✓")} Saved config to ${ink.muted(shortHome(savedPath))}\n`);
+  console.log(
+    `\n  ${ink.ok("✓")} ${ink.primary("Saved config")} ${ink.dim(shortHome(savedPath))}\n`,
+  );
   return resolveCliConfig(cwd);
 }
 
@@ -196,6 +221,7 @@ interface CumulativeMetrics {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  lastContextTokens: number;
   speculativeReused: number;
   overlapMs: number;
   argumentRepairs: number;
@@ -211,6 +237,7 @@ function emptyCumulative(): CumulativeMetrics {
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
+    lastContextTokens: 0,
     speculativeReused: 0,
     overlapMs: 0,
     argumentRepairs: 0,
@@ -226,6 +253,7 @@ function accumulateMetrics(acc: CumulativeMetrics, m: LoopMetrics): void {
   acc.inputTokens += m.context.inputTokens;
   acc.outputTokens += m.context.outputTokens;
   acc.cacheReadTokens += m.context.cacheReadTokens;
+  if (m.context.inputTokens > 0) acc.lastContextTokens = m.context.inputTokens;
   acc.speculativeReused += m.tools.speculativeReused;
   acc.overlapMs += m.overlapMs;
   acc.argumentRepairs += m.tools.argumentRepairs;
@@ -235,8 +263,28 @@ function accumulateMetrics(acc: CumulativeMetrics, m: LoopMetrics): void {
   acc.thrashingNudges += m.reliability.thrashingNudges;
 }
 
+function extractBashPreview(text: string): string[] {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("[exit code:"));
+  if (lines.length === 0) return [];
+  if (lines.length <= 2) return lines;
+  // Prefer error/test summary lines when present
+  const highlights = lines.filter((l) => /pass|fail|error|warn|✓|✗|✖|ℹ/i.test(l));
+  if (highlights.length > 0) return highlights.slice(-2);
+  return lines.slice(-2);
+}
+
 export async function runMosenCli(opts: RunCliOptions): Promise<number> {
+  if (opts.overrides.theme) {
+    setThemeMode(opts.overrides.theme);
+  }
+
   let config = resolveCliConfig(opts.cwd, opts.overrides);
+  if (config) {
+    setThemeMode(config.theme);
+  }
 
   if (!config) {
     if (opts.printPrompt || !process.stdin.isTTY) {
@@ -250,9 +298,10 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       console.log(ink.muted("Setup cancelled."));
       return 0;
     }
+    setThemeMode(config.theme);
   }
 
-  const branch = await detectGitBranch(opts.cwd);
+  const gitInfo = await detectGitInfo(opts.cwd);
   let sessionId = generateSessionId();
   let sessionCreatedAt = Date.now();
   let sessionTitle = "";
@@ -294,45 +343,70 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       spinner.stop();
       const meta = CLI_TOOL_META[toolName];
       const preview = meta?.previewApproval?.(opts.cwd, args);
-      const boxLines: string[] = [
-        ink.bold(preview?.summary ?? meta?.displayLabel(args) ?? toolName),
-      ];
+      const verb = meta?.verb ?? toolName.toUpperCase();
+      const summary = preview?.summary ?? meta?.targetLabel(args) ?? toolName;
+
+      let statPill = "";
+      if (preview?.oldText !== undefined && preview?.newText !== undefined) {
+        const stats = computeDiffStats(preview.oldText, preview.newText);
+        statPill = `${ink.ok(`+${stats.added}`)} ${ink.err(`-${stats.removed}`)}`;
+      } else if (preview?.newText) {
+        const lines = preview.newText.split("\n").length;
+        statPill = ink.ok(`+${lines} lines`);
+      }
+
+      const bodyLines: string[] = [];
       if (preview?.warning) {
-        boxLines.push(`${ink.warn("⚠")} ${ink.warn(preview.warning)}`);
+        bodyLines.push(`${ink.warn("▲")} ${ink.warn(preview.warning)}`);
+        bodyLines.push("");
       }
       if (preview?.oldText !== undefined && preview?.newText !== undefined) {
-        boxLines.push("");
-        boxLines.push(...renderSimpleDiff(preview.oldText, preview.newText, 14));
+        bodyLines.push(...renderSimpleDiff(preview.oldText, preview.newText, 18));
       } else if (preview?.newText) {
-        const lines = preview.newText.split("\n").slice(0, 10);
-        boxLines.push("");
-        for (const l of lines) boxLines.push(ink.diffAdd(`+ ${l}`));
-        if (preview.newText.split("\n").length > 10) {
-          boxLines.push(ink.dim("  ... (truncated preview)"));
+        const lines = preview.newText.split("\n").slice(0, 12);
+        for (let i = 0; i < lines.length; i += 1) {
+          bodyLines.push(ink.diffAdd(`+ ${String(i + 1).padStart(3)} │ ${lines[i] ?? ""}`));
         }
+        const total = preview.newText.split("\n").length;
+        if (total > 12) {
+          bodyLines.push(ink.dim(`  ··· ${total - 12} more lines`));
+        }
+      } else {
+        bodyLines.push(ink.codeBlock(summary));
       }
+
       console.log("");
       console.log(
-        renderBox(boxLines, {
-          title: "Permission required",
-          borderColor: preview?.warning ? ink.warn : ink.rule,
+        renderEditorialSection(bodyLines, {
+          title: `${verb}  ${truncateDisplay(summary, Math.max(24, terminalWidth() - 28))}`,
+          subtitle: statPill || "approval required",
+          railColor: preview?.warning ? ink.warn : ink.accentBold,
+          showBottomRule: true,
         }),
       );
-      const choice = await selectOption<"once" | "session" | "deny">("", [
-        { value: "once", hotkey: "y", label: "Allow once" },
-        { value: "session", hotkey: "a", label: "Allow all edits & commands in this session" },
-        { value: "deny", hotkey: "n", label: "Deny" },
-      ]);
-      console.log("");
+      const choice = await selectOption<"once" | "session" | "deny">(
+        "",
+        [
+          { value: "once", hotkey: "y", label: "Allow once" },
+          { value: "session", hotkey: "a", label: "Allow all in this session" },
+          { value: "deny", hotkey: "n", label: "Deny" },
+        ],
+        { searchable: false, clearOnDone: true },
+      );
       if (choice === "session") {
         sessionPermissionMode = "auto";
+        console.log(`  ${ink.ok("✓")} ${ink.muted("allowed (session auto-approve enabled)")}\n`);
         return { allowed: true };
       }
-      if (choice === "once") return { allowed: true };
+      if (choice === "once") {
+        console.log(`  ${ink.ok("✓")} ${ink.muted("allowed once")}\n`);
+        return { allowed: true };
+      }
+      console.log(`  ${ink.err("✗")} ${ink.muted("denied")}\n`);
       return { allowed: false, reason: "User denied permission for this action." };
     },
   });
-  const systemPrompt = buildSystemPrompt(opts.cwd, branch);
+  const systemPrompt = buildSystemPrompt(opts.cwd, gitInfo.branch);
   let lastRunMetrics: LoopMetrics | undefined;
 
   const createActiveLoop = (activeCfg: ResolvedCliConfig, seedMessages = restoredMessages) => {
@@ -359,7 +433,7 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         onThrashing: (ev) => {
           spinner.stop();
           console.log(
-            `  ${ink.warn("⚠")} ${ink.muted(`Loop guard (${ev.kind} on ${ev.toolName}): nudging model to change strategy`)}`,
+            `  ${ink.warn("▲")} ${ink.secondary(`loop guard (${ev.kind} on ${ev.toolName})`)} ${ink.dim("nudging strategy")}`,
           );
           return undefined;
         },
@@ -377,9 +451,10 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       },
     });
 
-    // Attach clean streaming UI subscriber
     let printedTextInTurn = false;
-    const callLabelById = new Map<string, string>();
+    let printedToolsInTurn = false;
+    const activeCalls = new Map<string, { verb: string; target: string; startedAt: number }>();
+
     loop.subscribe((ev) => {
       if (opts.printPrompt) {
         if (ev.type === "message_update" && ev.assistantMessageEvent.type === "text_delta") {
@@ -396,6 +471,7 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
 
       if (ev.type === "turn_start") {
         printedTextInTurn = false;
+        printedToolsInTurn = false;
         mdPrinter.reset();
         spinner.start("Thinking");
         return;
@@ -404,9 +480,9 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       if (ev.type === "message_update") {
         const sub = ev.assistantMessageEvent;
         if (sub.type === "thinking_start" || sub.type === "thinking_delta") {
-          spinner.update("Thinking");
+          spinner.update("Reasoning");
         } else if (sub.type === "toolcall_start") {
-          spinner.update("Preparing tool call");
+          spinner.update("Dispatching tool");
         } else if (sub.type === "text_delta" && sub.delta) {
           spinner.stop();
           if (!printedTextInTurn) {
@@ -422,7 +498,7 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         spinner.stop();
         mdPrinter.flush((s) => process.stdout.write(s));
         if (ev.message.errorMessage) {
-          console.log(`${ink.err("✗")} ${ink.err(ev.message.errorMessage)}`);
+          console.log(`\n  ${ink.err("✗")} ${ink.err(ev.message.errorMessage)}`);
         }
         return;
       }
@@ -430,34 +506,68 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       if (ev.type === "tool_execution_start") {
         spinner.stop();
         const meta = CLI_TOOL_META[ev.toolName];
-        const label = meta
-          ? meta.displayLabel((ev.args ?? {}) as Record<string, unknown>)
-          : `${ev.toolName}()`;
-        callLabelById.set(ev.toolCallId, label);
-        spinner.start(truncateDisplay(label, 68));
+        const argsObj = (ev.args ?? {}) as Record<string, unknown>;
+        const verb = meta?.verb ?? ev.toolName.slice(0, 5).toUpperCase();
+        const target = meta ? meta.targetLabel(argsObj) : ev.toolName;
+        activeCalls.set(ev.toolCallId, { verb, target, startedAt: Date.now() });
+        spinner.start(`${verb}  ${truncateDisplay(target, 56)}`);
         return;
       }
 
       if (ev.type === "tool_execution_end") {
         spinner.stop();
+        const tracked = activeCalls.get(ev.toolCallId);
+        activeCalls.delete(ev.toolCallId);
+
+        const verb = tracked?.verb ?? ev.toolName.slice(0, 5).toUpperCase();
+        const target = tracked?.target ?? ev.toolName;
+        const uiElapsed = tracked ? Date.now() - tracked.startedAt : undefined;
+        const speculative =
+          !ev.isError &&
+          ev.durationMs !== undefined &&
+          uiElapsed !== undefined &&
+          ev.durationMs >= 4 &&
+          uiElapsed < ev.durationMs * 0.5;
+
         const detail = ev.result?.details as Record<string, unknown> | undefined;
-        const duration =
-          ev.durationMs !== undefined ? ink.dim(` ${formatDuration(ev.durationMs)}`) : "";
-        const icon = ev.isError ? ink.err("✗") : ink.ok("✓");
-        let summary = "";
+        const firstText = String(ev.result?.content?.[0]?.text ?? "");
+        let metaText: string | undefined;
+        let previewLines: string[] | undefined;
+
         if (ev.isError) {
-          const firstText = ev.result?.content?.[0]?.text ?? "failed";
-          summary = ` ${ink.err(truncateDisplay(String(firstText).replace(/\s+/g, " "), 64))}`;
+          previewLines = [firstText.replace(/\s+/g, " ").trim() || "tool failed"];
+        } else if (
+          detail &&
+          typeof detail.added === "number" &&
+          typeof detail.removed === "number"
+        ) {
+          metaText = `+${detail.added} -${detail.removed}`;
         } else if (detail && typeof detail.lines === "number") {
-          summary = ink.dim(` · ${detail.lines} lines`);
+          metaText = `${detail.lines} lines`;
         } else if (detail && typeof detail.matches === "number") {
-          summary = ink.dim(` · ${detail.matches} matches`);
+          metaText = `${detail.matches} ${detail.matches === 1 ? "match" : "matches"}`;
+        } else if (detail && typeof detail.count === "number") {
+          metaText = `${detail.count} ${detail.count === 1 ? "item" : "items"}`;
         } else if (detail && typeof detail.exitCode === "number") {
-          summary = ink.dim(` · exit ${detail.exitCode}`);
+          metaText = `exit ${detail.exitCode}`;
+          previewLines = extractBashPreview(firstText);
         }
-        const label = truncateDisplay(callLabelById.get(ev.toolCallId) ?? ev.toolName, 64);
-        callLabelById.delete(ev.toolCallId);
-        console.log(`  ${icon} ${ink.muted(label)}${duration}${summary}`);
+
+        if (!printedToolsInTurn) {
+          console.log("");
+          printedToolsInTurn = true;
+        }
+        console.log(
+          renderToolRow({
+            verb,
+            target,
+            meta: metaText,
+            durationMs: ev.durationMs,
+            isError: ev.isError,
+            speculative,
+            previewLines,
+          }),
+        );
       }
     });
 
@@ -488,7 +598,6 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
     if (!sessionTitle) sessionTitle = userText.replace(/\s+/g, " ").slice(0, 64);
     lastRunMetrics = undefined;
 
-    // Bind Esc / Ctrl+C to instant mid-stream abort while a turn is running!
     let detachAbortKeys: (() => void) | undefined;
     if (!opts.printPrompt && process.stdin.isTTY) {
       const stdin = process.stdin;
@@ -524,31 +633,37 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
       return;
     }
 
-    // Ultra-calm single-line telemetry footer after each turn
+    // Understated Swiss editorial turn telemetry line
     const turnMetrics: LoopMetrics | undefined = loop.lastMetrics ?? lastRunMetrics;
     if (turnMetrics) {
       const m = turnMetrics;
-      const parts: string[] = [
-        formatDuration(m.wallMs),
-        `${formatTokens(m.context.inputTokens)} in / ${formatTokens(m.context.outputTokens)} out`,
+      const leftParts: string[] = [
+        ink.muted(formatDuration(m.wallMs)),
+        ink.dim(
+          `${formatTokens(m.context.inputTokens)} in · ${formatTokens(m.context.outputTokens)} out`,
+        ),
       ];
       if (m.tools.logicalCalls > 0) {
-        const earlyNote =
-          m.tools.speculativeReused > 0
-            ? ` · ⚡${m.tools.speculativeReused} early${m.overlapMs > 0 ? ` -${m.overlapMs}ms` : ""}`
-            : "";
-        parts.push(
-          `${m.tools.logicalCalls} ${m.tools.logicalCalls === 1 ? "tool" : "tools"}${earlyNote}`,
+        leftParts.push(
+          ink.dim(`${m.tools.logicalCalls} ${m.tools.logicalCalls === 1 ? "tool" : "tools"}`),
         );
       }
-      if (m.tools.retries > 0) parts.push(`${m.tools.retries} micro-retries`);
-      if (m.tools.argumentRepairs > 0) parts.push(`${m.tools.argumentRepairs} schema-repairs`);
-      if (m.context.maskedChars + m.context.spilledChars > 0) {
-        parts.push(`-${formatTokens(m.context.maskedChars + m.context.spilledChars)} chars saved`);
+      if (m.tools.speculativeReused > 0) {
+        const saved = m.overlapMs > 0 ? ` -${m.overlapMs}ms` : "";
+        leftParts.push(ink.accentSoft(`⚡${m.tools.speculativeReused} early${saved}`));
       }
-      if (m.reliability.stopReason === "aborted") parts.push("aborted");
-      if (m.reliability.stopReason === "thrashing") parts.push("stopped by loop-guard");
-      console.log(`\n${ink.dim(`  ─ ${parts.join(" · ")} ─`)}\n`);
+      if (m.tools.retries > 0) leftParts.push(ink.dim(`${m.tools.retries} retried`));
+      if (m.tools.argumentRepairs > 0)
+        leftParts.push(ink.dim(`${m.tools.argumentRepairs} repaired`));
+      if (m.context.maskedChars + m.context.spilledChars > 0) {
+        leftParts.push(
+          ink.dim(`-${formatTokens(m.context.maskedChars + m.context.spilledChars)} chars`),
+        );
+      }
+      if (m.reliability.stopReason === "aborted") leftParts.push(ink.warn("aborted"));
+      if (m.reliability.stopReason === "thrashing") leftParts.push(ink.warn("loop-guard stop"));
+
+      console.log(`\n  ${leftParts.join(ink.dim("  ·  "))}\n`);
     }
   };
 
@@ -558,43 +673,55 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
     return loop.stopReason === "failed" ? 1 : 0;
   }
 
-  // Interactive Claude Code-style banner
-  const printBanner = () => {
-    const modeTag =
-      sessionPermissionMode === "auto" ? ink.warn("permissions:auto") : ink.dim("permissions:ask");
-    const headerLines = [
-      `${ink.accentBold("✦ Mosen Code")} ${ink.dim(`v${CLI_VERSION}`)}   ${ink.dim("·")}   ${ink.muted("Mosen Harness v2")}`,
-      `${ink.muted("Model:")} ${ink.primary(`${config!.provider} / ${config!.modelId}`)}   ${ink.dim("·")}   ${ink.muted("Thinking:")} ${ink.primary(config!.thinkingLevel)}   ${ink.dim("·")}   ${modeTag}`,
-      `${ink.muted("Dir:")}   ${ink.primary(shortHome(opts.cwd))}${branch ? `  ${ink.accent(`(${branch})`)}` : ""}`,
-    ];
+  // Monolith Editorial Masthead — zero box, pure Swiss typographic hierarchy
+  const printMasthead = () => {
+    const width = terminalWidth();
+    const titleLeft = `${ink.strong("MOSEN")} ${ink.accentBold("//")} ${ink.muted(CLI_VERSION)}`;
+    const titleRight = ink.dim("Harness v2");
+    const branchLabel = gitInfo.branch
+      ? ` ${ink.accent(`(${gitInfo.branch}${gitInfo.dirty ? "*" : ""})`)}`
+      : "";
+    const metaLeft = [
+      ink.secondary(config!.modelId),
+      ink.muted(config!.thinkingLevel),
+      `${ink.secondary(shortHome(opts.cwd))}${branchLabel}`,
+    ].join(ink.dim(" · "));
+    const modeRight = sessionPermissionMode === "auto" ? ink.warn("auto-approve") : ink.dim("ask");
+
+    console.log("");
+    console.log(spreadLine(titleLeft, titleRight, width));
+    console.log(spreadLine(metaLeft, modeRight, width));
     if (restoredMessages) {
-      headerLines.push(
-        `${ink.ok("↺")} ${ink.muted(`Resumed session ${sessionId} (${restoredMessages.length} messages)`)}`,
+      console.log(
+        `${ink.ok("↺")} ${ink.muted(`resumed ${sessionId.slice(0, 14)} · ${restoredMessages.length} msgs`)}`,
       );
     }
+    console.log(hairline(width));
     console.log("");
-    console.log(renderBox(headerLines, { width: Math.min(terminalWidth(), 88) }));
-    console.log(
-      `  ${ink.dim("Type a coding task, or /model · /thinking · /metrics · /resume · /help · Ctrl+C to exit")}\n`,
-    );
   };
 
-  printBanner();
+  printMasthead();
 
   // Interactive REPL loop
   while (true) {
-    const statusHint = `${config.modelId} · thinking:${config.thinkingLevel} · ${sessionPermissionMode === "auto" ? "auto-approve" : "ask"} · /help`;
+    const ctxWindow = config.model.contextWindow || 128_000;
+    const ctxPct =
+      cumulative.lastContextTokens > 0
+        ? Math.min(100, Math.round((cumulative.lastContextTokens / ctxWindow) * 100))
+        : 0;
+    const ctxPart = ctxPct > 0 ? ` · ctx ${ctxPct}%` : "";
+    const statusHint = `${config.modelId} · ${shortThinking(config.thinkingLevel)}${ctxPart} · ${sessionPermissionMode === "auto" ? "auto" : "ask"}`;
+
     const raw = await readPromptInput({
       statusHint,
+      rightHint: "/help · Esc",
       history: promptHistory,
       slashCommands: SLASH_COMMANDS,
-      placeholder: "Ask Mosen to read, debug, or edit this repo…",
+      placeholder: "Ask Mosen…",
     });
 
     if (raw === null) {
-      console.log(
-        `\n${ink.muted("Session saved.")} ${ink.dim(`Resume anytime with: mosen -r ${sessionId}`)}\n`,
-      );
+      console.log(`\n  ${ink.secondary("Session saved")}  ${ink.dim(`mosen -r ${sessionId}`)}\n`);
       return 0;
     }
 
@@ -611,30 +738,24 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
 
       if (cmd === "/exit" || cmd === "/quit") {
         persistSession();
-        console.log(
-          `\n${ink.muted("Goodbye.")} ${ink.dim(`Resume with: mosen -r ${sessionId}`)}\n`,
-        );
+        console.log(`\n  ${ink.secondary("Session saved")}  ${ink.dim(`mosen -r ${sessionId}`)}\n`);
         return 0;
       }
 
       if (cmd === "/help") {
         console.log(
-          `\n${renderBox(
+          `\n${renderEditorialSection(
             [
-              `${ink.accent("/model")} [provider/model]    Switch active model (interactive picker if omitted)`,
-              `${ink.accent("/thinking")} <off|low|med|hi> Adjust reasoning depth`,
-              `${ink.accent("/metrics")}                   View Mosen Harness v2 speed & savings report`,
-              `${ink.accent("/permissions")} <ask|auto>    Toggle edit/bash confirmation prompts`,
-              `${ink.accent("/sessions")} / ${ink.accent("/resume")} [id]   List or resume saved sessions in this directory`,
-              `${ink.accent("/config")}                    Show active config or re-run provider/key setup`,
-              `${ink.accent("/clear")}                     Start a clean session`,
-              `${ink.accent("/exit")}                      Save session and exit`,
+              ...SLASH_COMMANDS.map(
+                (item) =>
+                  `${ink.accent(padEndDisplay(item.name, 14))}${ink.secondary(item.description)}`,
+              ),
               "",
               ink.dim(
-                "Shortcuts: Tab completes /commands · \\ + Enter for multiline · Esc aborts mid-stream",
+                "Keys:  / opens live menu · Tab completes · \\ + Enter multiline · Esc aborts",
               ),
             ],
-            { title: "Commands" },
+            { title: "Commands", subtitle: `Mosen ${CLI_VERSION}`, showBottomRule: true },
           )}\n`,
         );
         continue;
@@ -645,8 +766,11 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         sessionCreatedAt = Date.now();
         sessionTitle = "";
         restoredMessages = undefined;
+        cumulative.lastContextTokens = 0;
         loop.reset();
-        console.log(`\n${ink.ok("✓")} Started fresh session ${ink.dim(sessionId)}\n`);
+        console.log(
+          `\n  ${ink.ok("✓")} ${ink.secondary("Started clean session")} ${ink.dim(sessionId)}\n`,
+        );
         continue;
       }
 
@@ -656,7 +780,39 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         } else {
           sessionPermissionMode = sessionPermissionMode === "ask" ? "auto" : "ask";
         }
-        console.log(`\n${ink.ok("✓")} Permission mode set to ${ink.bold(sessionPermissionMode)}\n`);
+        console.log(
+          `\n  ${ink.ok("✓")} ${ink.secondary("Permission mode:")} ${ink.strong(sessionPermissionMode)}\n`,
+        );
+        continue;
+      }
+
+      if (cmd === "/theme") {
+        const lower = arg.toLowerCase();
+        const chosen: ThemeMode =
+          lower === "auto" || lower === "dark" || lower === "light"
+            ? lower
+            : await selectOption<ThemeMode>(
+                "Select terminal palette",
+                [
+                  { value: "auto", label: "auto", hint: `detected: ${getResolvedTheme()}` },
+                  { value: "dark", label: "dark", hint: "Obsidian Ink + Warm Clay" },
+                  { value: "light", label: "light", hint: "Warm Paper + Deep Terracotta" },
+                ],
+                {
+                  defaultIndex: getThemeMode() === "dark" ? 1 : getThemeMode() === "light" ? 2 : 0,
+                  searchable: false,
+                },
+              );
+        setThemeMode(chosen);
+        config = { ...config, theme: chosen };
+        try {
+          saveGlobalSettings({ theme: chosen });
+        } catch {
+          // Non-fatal persistence error.
+        }
+        console.log(
+          `\n  ${ink.ok("✓")} ${ink.secondary("Theme:")} ${ink.strong(chosen)} ${ink.dim(`(${getResolvedTheme()})`)}\n`,
+        );
         continue;
       }
 
@@ -671,15 +827,19 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         };
         const chosen =
           alias[arg.toLowerCase()] ??
-          (await selectOption<LoopThinkingLevel>("Select thinking level", [
-            { value: "off", label: "off", hint: "fastest" },
-            { value: "low", label: "low" },
-            { value: "medium", label: "medium", hint: "balanced" },
-            { value: "high", label: "high", hint: "deep reasoning" },
-          ]));
+          (await selectOption<LoopThinkingLevel>(
+            "Thinking effort",
+            [
+              { value: "off", label: "off", hint: "fastest" },
+              { value: "low", label: "low", hint: "light reasoning" },
+              { value: "medium", label: "medium", hint: "balanced" },
+              { value: "high", label: "high", hint: "deep reasoning" },
+            ],
+            { searchable: false },
+          ));
         config = { ...config, thinkingLevel: chosen };
         loop.state.thinkingLevel = chosen;
-        console.log(`\n${ink.ok("✓")} Thinking level: ${ink.bold(chosen)}\n`);
+        console.log(`\n  ${ink.ok("✓")} ${ink.secondary("Thinking:")} ${ink.strong(chosen)}\n`);
         continue;
       }
 
@@ -687,26 +847,33 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         let nextModelSpec = arg;
         if (!nextModelSpec) {
           if (config.configuredModels.length > 0) {
+            const curIdx = Math.max(
+              0,
+              config.configuredModels.findIndex((e) => e.id === config!.modelId),
+            );
             nextModelSpec = await selectOption(
-              `Select model (${config.provider})`,
+              `Model (${config.provider})`,
               config.configuredModels.map((entry) => ({
                 value: entry.id,
-                label: entry.label ? `${entry.label} (${entry.id})` : entry.id,
+                label: entry.label ? `${entry.label}  ${entry.id}` : entry.id,
                 hint: entry.id === config!.modelId ? "current" : entry.description,
               })),
+              { defaultIndex: curIdx, searchable: true, maxVisible: 10 },
             );
           } else {
             const candidates = listPresetModelsForProvider(config.models, config.provider).slice(
               0,
-              12,
+              24,
             );
+            const curIdx = Math.max(0, candidates.indexOf(config.modelId));
             nextModelSpec = await selectOption(
-              `Select model (${config.provider})`,
+              `Model (${config.provider})`,
               candidates.map((id) => ({
                 value: id,
                 label: id,
                 ...(id === config!.modelId ? { hint: "current" } : {}),
               })),
+              { defaultIndex: curIdx, searchable: candidates.length > 6, maxVisible: 10 },
             );
           }
         }
@@ -727,49 +894,75 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
           model: nextModelSpec,
           thinkingLevel: config.thinkingLevel,
           permissionMode: sessionPermissionMode,
+          theme: config.theme,
         });
         if (!refreshed) {
-          console.log(`\n${ink.err("✗")} Could not resolve credentials for ${nextModelSpec}.\n`);
+          console.log(`\n  ${ink.err("✗")} Could not resolve credentials for ${nextModelSpec}.\n`);
           continue;
         }
         config = refreshed;
         loop = createActiveLoop(config, loop.state.messages);
         console.log(
-          `\n${ink.ok("✓")} Switched model to ${ink.bold(`${config.provider} / ${config.modelId}`)}\n`,
+          `\n  ${ink.ok("✓")} ${ink.secondary("Model:")} ${ink.strong(config.modelId)} ${ink.dim(`(${config.provider})`)}\n`,
         );
         continue;
       }
 
       if (cmd === "/metrics") {
+        const kv = (k: string, v: string) => `${ink.muted(padEndDisplay(k, 20))}${v}`;
         console.log(
-          `\n${renderBox(
+          `\n${renderEditorialSection(
             [
-              `${ink.muted("Model turns:")}          ${ink.primary(String(cumulative.turns))}`,
-              `${ink.muted("Tokens (in / out):")}    ${ink.primary(`${formatTokens(cumulative.inputTokens)} / ${formatTokens(cumulative.outputTokens)}`)}  ${ink.dim(`(cache read: ${formatTokens(cumulative.cacheReadTokens)})`)}`,
-              `${ink.muted("Speculative early:")}    ${ink.ok(`${cumulative.speculativeReused} ${cumulative.speculativeReused === 1 ? "tool" : "tools"} reused`)}  ${ink.dim(`(${cumulative.overlapMs}ms I/O overlapped inside stream)`)}`,
-              `${ink.muted("Auto self-healing:")}    ${ink.primary(`${cumulative.argumentRepairs} schema repairs · ${cumulative.retries} micro-retries · ${cumulative.thrashingNudges} loop nudges`)}`,
-              `${ink.muted("Context saved:")}        ${ink.primary(`${formatTokens(cumulative.maskedChars)} masked · ${formatTokens(cumulative.spilledChars)} spilled`)}`,
+              kv("Model turns", ink.primary(String(cumulative.turns))),
+              kv(
+                "Tokens (in / out)",
+                `${ink.primary(`${formatTokens(cumulative.inputTokens)} / ${formatTokens(cumulative.outputTokens)}`)}  ${ink.dim(`cache read ${formatTokens(cumulative.cacheReadTokens)}`)}`,
+              ),
+              kv(
+                "Speculative early",
+                `${ink.accentSoft(`⚡ ${cumulative.speculativeReused} reused`)}  ${ink.dim(`${cumulative.overlapMs}ms overlapped inside stream`)}`,
+              ),
+              kv(
+                "Self-healing",
+                ink.primary(
+                  `${cumulative.argumentRepairs} schema repairs · ${cumulative.retries} micro-retries · ${cumulative.thrashingNudges} loop nudges`,
+                ),
+              ),
+              kv(
+                "Context saved",
+                ink.primary(
+                  `${formatTokens(cumulative.maskedChars)} masked · ${formatTokens(cumulative.spilledChars)} spilled`,
+                ),
+              ),
             ],
-            { title: "Mosen Harness v2 Session Metrics" },
+            {
+              title: "Harness v2 Metrics",
+              subtitle: `session ${sessionId.slice(0, 12)}`,
+              showBottomRule: true,
+            },
           )}\n`,
         );
         continue;
       }
 
       if (cmd === "/sessions" || cmd === "/resume") {
-        const list = listCliSessions(opts.cwd, 10);
+        const list = listCliSessions(opts.cwd, 12);
         if (list.length === 0) {
-          console.log(`\n${ink.muted("No saved sessions in this directory yet.")}\n`);
+          console.log(`\n  ${ink.muted("No saved sessions in this directory yet.")}\n`);
           continue;
         }
         if (cmd === "/sessions" && !arg) {
+          const width = terminalWidth();
           console.log(
-            `\n${renderBox(
-              list.map(
-                (s) =>
-                  `${ink.accent(s.id.slice(0, 14))}  ${ink.primary(truncateDisplay(s.title, 42))}  ${ink.dim(`${s.messages.length} msgs`)}`,
+            `\n${renderEditorialSection(
+              list.map((s) =>
+                spreadLine(
+                  `${ink.accent(s.id.slice(0, 12))}  ${ink.primary(truncateDisplay(s.title, 44))}`,
+                  ink.dim(`${s.messages.length} msgs`),
+                  width - 2,
+                ),
               ),
-              { title: "Saved Sessions (use /resume <id>)" },
+              { title: "Saved Sessions", subtitle: "use /resume", showBottomRule: true },
             )}\n`,
           );
           continue;
@@ -777,16 +970,17 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         const chosenId =
           arg ||
           (await selectOption(
-            "Select session to resume",
+            "Resume session",
             list.map((s) => ({
               value: s.id,
-              label: `${s.id.slice(0, 14)} · ${truncateDisplay(s.title, 40)}`,
+              label: `${s.id.slice(0, 12)}  ${truncateDisplay(s.title, 42)}`,
               hint: `${s.messages.length} msgs`,
             })),
+            { searchable: list.length > 6, maxVisible: 10 },
           ));
         const loaded = loadCliSession(opts.cwd, chosenId);
         if (!loaded) {
-          console.log(`\n${ink.err("✗")} Session "${chosenId}" not found.\n`);
+          console.log(`\n  ${ink.err("✗")} Session "${chosenId}" not found.\n`);
           continue;
         }
         sessionId = loaded.id;
@@ -794,43 +988,46 @@ export async function runMosenCli(opts: RunCliOptions): Promise<number> {
         sessionTitle = loaded.title;
         loop = createActiveLoop(config, loaded.messages);
         console.log(
-          `\n${ink.ok("↺")} Resumed session ${ink.bold(loaded.id)} (${loaded.messages.length} messages)\n`,
+          `\n  ${ink.ok("↺")} ${ink.secondary("Resumed")} ${ink.strong(loaded.id.slice(0, 14))} ${ink.dim(`(${loaded.messages.length} msgs)`)}\n`,
         );
         continue;
       }
 
       if (cmd === "/config") {
+        const kv = (k: string, v: string) => `${ink.muted(padEndDisplay(k, 16))}${v}`;
         console.log(
-          `\n${renderBox(
+          `\n${renderEditorialSection(
             [
-              `${ink.muted("Provider:")}     ${ink.primary(config.provider)}`,
-              `${ink.muted("Model:")}        ${ink.primary(config.modelId)}`,
-              ...(config.baseUrl
-                ? [`${ink.muted("Endpoint:")}     ${ink.primary(config.baseUrl)}`]
-                : []),
-              `${ink.muted("Credential:")}   ${ink.primary(config.source)}`,
-              `${ink.muted("Settings:")}     ${ink.dim(shortHome(globalSettingsPath()))}`,
+              kv("Provider", ink.primary(config.provider)),
+              kv("Model", ink.primary(config.modelId)),
+              ...(config.baseUrl ? [kv("Endpoint", ink.primary(config.baseUrl))] : []),
+              kv("Theme", `${ink.primary(config.theme)} ${ink.dim(`(${getResolvedTheme()})`)}`),
+              kv("Credential", ink.primary(config.source)),
+              kv("Settings", ink.dim(shortHome(globalSettingsPath()))),
             ],
-            { title: "Active Configuration" },
+            { title: "Configuration", showBottomRule: true },
           )}\n`,
         );
-        const action = await selectOption<"keep" | "reconfigure">("", [
-          { value: "keep", hotkey: "k", label: "Keep current config" },
-          { value: "reconfigure", hotkey: "r", label: "Configure new provider / API key" },
-        ]);
+        const action = await selectOption<"keep" | "reconfigure">(
+          "",
+          [
+            { value: "keep", hotkey: "k", label: "Keep current config" },
+            { value: "reconfigure", hotkey: "r", label: "Configure new provider / API key" },
+          ],
+          { searchable: false, clearOnDone: true },
+        );
         if (action === "reconfigure") {
           const next = await runFirstTimeSetup(opts.cwd);
           if (next) {
             config = next;
+            setThemeMode(config.theme);
             loop = createActiveLoop(config, loop.state.messages);
           }
         }
         continue;
       }
 
-      console.log(
-        `\n${ink.warn("Unknown command:")} ${cmd}. Type ${ink.accent("/help")} for commands.\n`,
-      );
+      console.log(`\n  ${ink.warn("Unknown command:")} ${cmd}  ${ink.dim("— type /help")}\n`);
       continue;
     }
 

@@ -4,6 +4,8 @@
 
 [中文文档](./README.zh-CN.md)
 
+![Mosen Code CLI — Monolith Editorial UI (Dark & Light)](./docs/mosen-cli-preview.png)
+
 Mosen Harness is engineered for real-world multi-turn coding and production agents — where 60–80% of end-to-end latency, wasted tokens, and task failures come from waiting for full assistant streams before dispatching read-only tools, burning LLM round-trips on transient timeouts or malformed tool arguments, losing error lines inside oversized logs, and letting models thrash on failing tool calls.
 
 ---
@@ -193,11 +195,13 @@ mosen -c                               # Continue last session in this directory
 mosen --model deepseek/deepseek-v4-pro --thinking high
 ```
 
-Inside the interactive UI:
-- `/model` — Switch active model (supports custom curated model pickers in `~/.mosen/settings.json`)
+Inside the interactive UI (**Monolith Editorial** design — box-less Swiss typography, Warm Clay accent, dark & light terminal adaptation):
+- `/` — Opens a live interactive command popover right below the composer (navigate with ↑/↓, complete with Tab, execute with Enter)
+- `/model` — Scrollable, type-to-filter model picker (supports custom curated pickers in `~/.mosen/settings.json`)
 - `/thinking <off|low|medium|high>` — Adjust reasoning effort live
+- `/theme <auto|dark|light>` — Switch terminal palette live (auto-detects light/dark terminals)
 - `/metrics` — Inspect speculative early runs, overlapped ms, repairs, retries, and context savings
-- `/permissions <ask|auto>` — Toggle diff/command approval prompts
+- `/permissions <ask|auto>` — Toggle LCS hunk-diff & bash approval cards
 - `/sessions` / `/resume` — Browse and resume saved sessions
 - `Esc` / `Ctrl+C` — Instant mid-stream abort
 
