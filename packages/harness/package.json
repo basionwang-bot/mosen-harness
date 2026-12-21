@@ -1,0 +1,29 @@
+{
+  "name": "@mosen/harness",
+  "version": "0.1.0",
+  "description": "Fast, production-grade TypeScript Agent Harness with streaming speculative tool dispatch, lazy schema repair, transient micro-retry, thrashing guard, and cache-preserving context optimization.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run src/harness.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.10.0"
+  }
+}

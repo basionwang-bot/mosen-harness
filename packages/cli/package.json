@@ -1,0 +1,26 @@
+{
+  "name": "@mosen/cli",
+  "version": "0.1.0",
+  "description": "Mosen Code — fast Claude Code-style terminal coding agent powered by @mosen/harness",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mosen": "./bin/mosen.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/cli.mjs --banner:js=\"import { createRequire as __mosenCreateRequire } from 'node:module'; const require = __mosenCreateRequire(import.meta.url);\"",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "start": "node ./bin/mosen.mjs",
+    "test": "vitest run src/cli.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@mosen/harness": "workspace:*"
+  }
+}
