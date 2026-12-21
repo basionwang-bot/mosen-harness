@@ -13,6 +13,7 @@ export interface ComposerProps {
   history: readonly string[];
   slashCommands: readonly SlashCommandItem[];
   onSubmit: (text: string, pasteSummary?: string) => void;
+  onCyclePermission: () => void;
   onAbort: () => void;
   onExit: () => void;
 }
@@ -61,12 +62,12 @@ function offsetFromLineCol(
 }
 
 /**
- * Always-mounted rounded Ink 8 multiline composer:
- * - Native bracketed paste (`usePaste`) with automatic folding for large pastes
- * - Kitty keyboard `Shift+Enter` / `Ctrl+J` / `\`+Enter multiline editing
- * - Accurate Unicode / CJK grapheme cursor movement + Up/Down history
- * - Live declarative `/` slash command menu directly below the box
- * - Type-ahead submission while agent is streaming
+ * Claude Code-style full-width edge-to-edge hairline composer in Mosen Cobalt Blue:
+ * - Zero cramped side walls: spacious top & bottom `────` hairlines across full terminal width
+ * - `Shift+Tab` cycles permission mode (`ask` <-> `auto mode on`) immediately
+ * - Borderless live `/` command menu rendered cleanly below the bottom hairline
+ * - Native Ink 8 bracketed paste (`?2004h`) with automatic folding for large pastes
+ * - Kitty keyboard `Shift+Enter` / `Ctrl+J` / `\`+Enter multiline editing + type-ahead queueing
  */
 export function Composer(props: ComposerProps) {
   const { colors, width, isActive, isBusy, queuedCount, history, slashCommands } = props;
@@ -78,7 +79,6 @@ export function Composer(props: ComposerProps) {
   const pasteMapRef = useRef<Map<string, { fullText: string; lines: number }>>(new Map());
   const pasteCounterRef = useRef<number>(0);
 
-  // Sync history index when new history entries are appended externally
   const prevHistoryLenRef = useRef<number>(history.length);
   if (prevHistoryLenRef.current !== history.length) {
     prevHistoryLenRef.current = history.length;
@@ -97,7 +97,7 @@ export function Composer(props: ComposerProps) {
 
   const safeMenuIdx = slashMatches.length > 0 ? Math.min(menuIdx, slashMatches.length - 1) : 0;
 
-  // Native bracketed paste handler (Ink 8 automatically enables \x1b[?2004h)
+  // Native bracketed paste handler (Ink 8 enables \x1b[?2004h automatically)
   usePaste(
     (pasted) => {
       const normalized = pasted.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -123,7 +123,6 @@ export function Composer(props: ComposerProps) {
 
   useInput(
     (input, key) => {
-      // Ctrl+C: clear draft -> abort running turn -> exit when idle & empty
       if (key.ctrl && input === "c") {
         if (state.chars.length > 0) {
           setState({ chars: [], cursor: 0 });
@@ -139,13 +138,11 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Ctrl+D on empty idle prompt exits cleanly
       if (key.ctrl && input === "d" && state.chars.length === 0 && !isBusy) {
         props.onExit();
         return;
       }
 
-      // Escape: abort running turn first, or clear input
       if (key.escape) {
         if (isBusy) {
           props.onAbort();
@@ -159,6 +156,12 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
+      // Shift+Tab cycles permission mode (`ask` <-> `auto`), matching Claude Code
+      if (key.tab && key.shift) {
+        props.onCyclePermission();
+        return;
+      }
+
       // Shift+Enter (Kitty protocol) or Ctrl+J inserts a real newline
       if ((key.return && (key.shift || key.meta)) || (key.ctrl && input === "j")) {
         setState((prev) => {
@@ -169,9 +172,7 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Return / Enter: submit or select highlighted slash command
       if (key.return) {
-        // Backslash-newline continuation fallback for non-Kitty terminals
         if (state.cursor > 0 && state.chars[state.cursor - 1] === "\\") {
           setState((prev) => {
             const next = [...prev.chars];
@@ -192,7 +193,6 @@ export function Composer(props: ComposerProps) {
         const current = state.chars.join("");
         if (!current.trim()) return;
 
-        // Expand any folded paste chips back into the full verbatim payload
         let expanded = current;
         let pasteSummary: string | undefined;
         if (pasteMapRef.current.size > 0) {
@@ -203,9 +203,7 @@ export function Composer(props: ComposerProps) {
               labels.push(token);
             }
           }
-          if (labels.length > 0) {
-            pasteSummary = current;
-          }
+          if (labels.length > 0) pasteSummary = current;
         }
         pasteMapRef.current.clear();
         setState({ chars: [], cursor: 0 });
@@ -214,7 +212,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Tab completes highlighted slash command
       if (key.tab) {
         if (slashMatches.length > 0) {
           const picked = `${slashMatches[safeMenuIdx]!.name} `;
@@ -225,7 +222,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Up arrow: slash menu -> move up within multiline -> prompt history
       if (key.upArrow) {
         if (slashMatches.length > 0) {
           setMenuIdx((idx) => (idx - 1 + slashMatches.length) % slashMatches.length);
@@ -247,7 +243,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Down arrow: slash menu -> move down within multiline -> prompt history
       if (key.downArrow) {
         if (slashMatches.length > 0) {
           setMenuIdx((idx) => (idx + 1) % slashMatches.length);
@@ -297,7 +292,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Backspace / Delete
       if (key.backspace || key.delete) {
         setState((prev) => {
           if (key.delete && !key.backspace && prev.cursor < prev.chars.length) {
@@ -316,7 +310,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Ctrl+U clears back to line start
       if (key.ctrl && input === "u") {
         setState((prev) => {
           const { lines, lineIdx } = getLineAndCol(prev.chars, prev.cursor);
@@ -329,7 +322,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Ctrl+W deletes previous word
       if (key.ctrl && input === "w") {
         setState((prev) => {
           let start = prev.cursor;
@@ -345,7 +337,6 @@ export function Composer(props: ComposerProps) {
         return;
       }
 
-      // Printable text insertion (including full CJK characters & fast coalesced keystrokes)
       if (input && !key.ctrl && !key.meta) {
         if (input.includes("\r") && !input.includes("\n")) {
           const parts = input.split("\r");
@@ -357,9 +348,7 @@ export function Composer(props: ComposerProps) {
           const fullText = nextChars.join("").trim();
           setState({ chars: [], cursor: 0 });
           setMenuIdx(0);
-          if (fullText) {
-            props.onSubmit(fullText);
-          }
+          if (fullText) props.onSubmit(fullText);
           return;
         }
         const cleaned = input.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -378,21 +367,18 @@ export function Composer(props: ComposerProps) {
   );
 
   const { lines, lineIdx, colIdx } = getLineAndCol(state.chars, state.cursor);
-  const borderColor = queuedCount > 0 ? colors.warn : isActive ? colors.accent : colors.border;
+  const ruleLine = "─".repeat(Math.max(20, width));
+  const ruleColor = queuedCount > 0 ? colors.warn : colors.border;
   const placeholder = isBusy
-    ? "Type your next message to queue while Mosen works…"
-    : "Ask Mosen to read, debug, or edit this repo…";
-  const innerWidth = Math.max(24, width - 6);
+    ? "Type next message to queue while Mosen works…"
+    : 'Try "read this repo" or type /login to add DeepSeek / Mosen Account';
+  const innerWidth = Math.max(24, width - 4);
 
   return (
     <Box flexDirection="column" width={width}>
-      <Box
-        borderStyle="round"
-        borderColor={borderColor}
-        paddingX={1}
-        flexDirection="column"
-        width={width}
-      >
+      <Text color={ruleColor}>{ruleLine}</Text>
+
+      <Box flexDirection="column" paddingX={0} width={width}>
         {state.chars.length === 0 ? (
           <Box>
             <Text color={colors.accent} bold>
@@ -416,7 +402,7 @@ export function Composer(props: ComposerProps) {
             return (
               <Box key={`line-${idx}-${lineText.slice(0, 12)}`}>
                 <Text color={idx === 0 ? colors.accent : colors.dim} bold={idx === 0}>
-                  {idx === 0 ? "❯ " : "· "}
+                  {idx === 0 ? "❯ " : "  "}
                 </Text>
                 <Box flexGrow={1}>
                   <Text color={colors.primary} wrap="wrap">
@@ -435,31 +421,23 @@ export function Composer(props: ComposerProps) {
         )}
       </Box>
 
+      <Text color={ruleColor}>{ruleLine}</Text>
+
+      {/* Borderless Claude Code-style slash menu directly under the bottom hairline */}
       {slashMatches.length > 0 && isActive ? (
-        <Box
-          borderStyle="round"
-          borderColor={colors.border}
-          paddingX={1}
-          flexDirection="column"
-          width={width}
-        >
+        <Box flexDirection="column" paddingX={1} marginBottom={1} width={width}>
           {slashMatches.map((item, idx) => {
             const selected = idx === safeMenuIdx;
-            const descMax = Math.max(16, width - 24);
+            const descMax = Math.max(16, width - 22);
             return (
               <Box key={item.name}>
                 <Text color={selected ? colors.accent : colors.dim} bold={selected}>
                   {selected ? "❯ " : "  "}
                 </Text>
-                <Text
-                  color={selected ? colors.selectedFg : colors.secondary}
-                  backgroundColor={selected ? colors.selectedBg : undefined}
-                  bold={selected}
-                >
+                <Text color={selected ? colors.accent : colors.secondary} bold={selected}>
                   {padEndDisplay(item.name, 14)}
                 </Text>
                 <Text color={selected ? colors.primary : colors.muted}>
-                  {" "}
                   {truncateDisplay(item.description, descMax)}
                 </Text>
               </Box>

@@ -11,16 +11,11 @@ export interface LaunchTuiOptions {
   cwd: string;
   continueLatest?: boolean;
   resumeId?: string;
+  startInLogin?: boolean;
+  initialLoginProvider?: string;
   overrides: CliConfigOverrides;
 }
 
-/**
- * Interactive React 19 + Ink 8 terminal launcher:
- * - Differential incremental rendering (`incrementalRendering: true`)
- * - Synchronized output (`?2026h`) & bracketed paste (`?2004h`)
- * - Kitty keyboard protocol (`Shift+Enter` multiline editing)
- * - Native terminal scrollback via `<Static>` + persistent bottom composer
- */
 export async function launchInteractiveTui(opts: LaunchTuiOptions): Promise<number> {
   if (opts.overrides.theme) {
     setThemeMode(opts.overrides.theme);
@@ -59,6 +54,8 @@ export async function launchInteractiveTui(opts: LaunchTuiOptions): Promise<numb
       overrides={opts.overrides}
       gitBranch={gitInfo.branch}
       gitDirty={gitInfo.dirty}
+      startInLogin={opts.startInLogin}
+      initialLoginProvider={opts.initialLoginProvider}
       initialSession={initialSession}
       onExitCode={(code) => {
         exitCode = code;

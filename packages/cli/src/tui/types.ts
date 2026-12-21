@@ -7,22 +7,25 @@ export interface SlashCommandItem {
 }
 
 export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
-  { name: "/model", description: "Switch active model (searchable picker)" },
+  { name: "/login", description: "Sign in to Mosen Account or add DeepSeek / API Key" },
+  { name: "/model", description: "Switch model across all connected providers" },
   { name: "/thinking", description: "Adjust reasoning effort (off | low | medium | high)" },
-  { name: "/theme", description: "Switch terminal palette (auto | dark | light)" },
+  { name: "/theme", description: "Switch Cobalt Blue terminal theme (auto | dark | light)" },
   { name: "/metrics", description: "View Mosen Harness v2 speed & savings report" },
-  { name: "/permissions", description: "Toggle edit/bash confirmation (ask | auto)" },
+  { name: "/permissions", description: "Toggle ask / auto mode (or press Shift+Tab)" },
   { name: "/sessions", description: "List saved sessions in this directory" },
   { name: "/resume", description: "Resume a saved session" },
-  { name: "/config", description: "Inspect or reconfigure provider credentials" },
+  { name: "/config", description: "Inspect active credentials and saved providers" },
+  { name: "/logout", description: "Sign out of Mosen Account" },
   { name: "/clear", description: "Start a clean session" },
-  { name: "/help", description: "Show commands and keyboard shortcuts" },
+  { name: "/help", description: "Show commands and shortcuts" },
   { name: "/exit", description: "Save session and exit" },
 ];
 
 export interface ToolCallItem {
   id: string;
   toolName: string;
+  label: string;
   verb: string;
   target: string;
   status: "running" | "done" | "error";
@@ -57,6 +60,7 @@ export type HistoryEntry =
       cwdDisplay: string;
       branch?: string;
       dirty?: boolean;
+      accountLabel?: string;
       resumedNote?: string;
     }
   | {

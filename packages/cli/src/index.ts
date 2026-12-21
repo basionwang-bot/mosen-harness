@@ -8,23 +8,24 @@ function printHelp(): void {
 
 Usage:
   mosen [options] [prompt]
+  mosen login [--deepseek | --mosen]
 
 Options:
   -p, --print <prompt>            Run a single non-interactive turn and print the answer
   -c, --continue                  Resume the most recent session in this directory
   -r, --resume <session-id>       Resume a specific saved session
-  -m, --model <provider/model>    Override model (e.g. deepseek/deepseek-flash, claude-sonnet-4-5)
-      --provider <name>           Override provider (deepseek, anthropic, openai, openrouter, google)
+  -m, --model <provider/model>    Override model (e.g. deepseek/deepseek-chat, claude-sonnet-4-5)
+      --provider <name>           Override provider (mosen-cloud, deepseek, anthropic, openai, openrouter, google)
       --base-url <url>            Override API base URL
       --thinking <level>          Thinking depth: off | low | medium | high
-      --theme <mode>              Terminal theme: auto | dark | light
+      --theme <mode>              Mosen Cobalt Blue theme: auto | dark | light
       --dangerously-skip-permissions  Auto-approve file edits and shell commands
   -v, --version                   Show CLI version
   -h, --help                      Show this help
 
 Environment variables (Claude Code-compatible):
   DEEPSEEK_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEY
-  ANTHROPIC_BASE_URL / OPENAI_BASE_URL / MOSEN_BASE_URL / MOSEN_MODEL / MOSEN_THINKING / MOSEN_THEME
+  MOSEN_CLOUD_TOKEN / MOSEN_CLOUD_URL / ANTHROPIC_BASE_URL / OPENAI_BASE_URL / MOSEN_MODEL
 
 Settings files:
   ~/.mosen/settings.json, ./.mosen/settings.json, ./.mosen/settings.local.json
@@ -34,6 +35,8 @@ Settings files:
 function parseArgs(argv: readonly string[]): {
   help?: boolean;
   version?: boolean;
+  login?: boolean;
+  loginProvider?: string;
   printPrompt?: string;
   continueLatest?: boolean;
   resumeId?: string;
@@ -43,12 +46,26 @@ function parseArgs(argv: readonly string[]): {
   let printPrompt: string | undefined;
   let continueLatest = false;
   let resumeId: string | undefined;
+  let login = false;
+  let loginProvider: string | undefined;
   const positional: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help") return { help: true, overrides };
     if (arg === "-v" || arg === "--version") return { version: true, overrides };
+    if (i === 0 && arg === "login") {
+      login = true;
+      continue;
+    }
+    if (login && arg === "--deepseek") {
+      loginProvider = "deepseek";
+      continue;
+    }
+    if (login && (arg === "--mosen" || arg === "--cloud")) {
+      loginProvider = "mosen-cloud";
+      continue;
+    }
     if (arg === "-c" || arg === "--continue") {
       continueLatest = true;
       continue;
@@ -98,11 +115,11 @@ function parseArgs(argv: readonly string[]): {
     positional.push(arg);
   }
 
-  if (!printPrompt && positional.length > 0) {
+  if (!login && !printPrompt && positional.length > 0) {
     printPrompt = positional.join(" ");
   }
 
-  return { printPrompt, continueLatest, resumeId, overrides };
+  return { login, loginProvider, printPrompt, continueLatest, resumeId, overrides };
 }
 
 async function main(): Promise<void> {
@@ -116,8 +133,7 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  // Headless print mode (zero React/Ink/Yoga load — preserves ~100ms cold start)
-  if (parsed.printPrompt || !process.stdin.isTTY) {
+  if (!parsed.login && (parsed.printPrompt || !process.stdin.isTTY)) {
     let prompt = parsed.printPrompt;
     if (!prompt && !process.stdin.isTTY) {
       const chunks: Buffer[] = [];
@@ -140,12 +156,13 @@ async function main(): Promise<void> {
     process.exit(code);
   }
 
-  // Interactive React + Ink 8 TUI (lazy-loaded only in interactive sessions)
   const { launchInteractiveTui } = await import("./tui/index.js");
   const exitCode = await launchInteractiveTui({
     cwd: process.cwd(),
     continueLatest: parsed.continueLatest,
     resumeId: parsed.resumeId,
+    startInLogin: parsed.login,
+    initialLoginProvider: parsed.loginProvider,
     overrides: parsed.overrides,
   });
   process.exit(exitCode);

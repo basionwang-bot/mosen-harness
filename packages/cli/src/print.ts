@@ -10,7 +10,7 @@ import {
 } from "./session.js";
 import { createCliTools, detectGitBranch } from "./tools.js";
 
-export const CLI_VERSION = "0.3.0";
+export const CLI_VERSION = "0.4.0";
 
 export function buildSystemPrompt(cwd: string, branch?: string): string {
   const projectDoc = loadProjectInstructions(cwd);

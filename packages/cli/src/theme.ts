@@ -19,37 +19,39 @@ export interface InkColors {
 }
 
 const DARK_INK_COLORS: InkColors = {
-  accent: "#D97757",
-  accentSoft: "#E89B82",
-  strong: "#FAFAFC",
-  primary: "#E8EAEE",
-  secondary: "#A1A8B3",
-  muted: "#767C88",
-  dim: "#585E6A",
-  border: "#383D49",
-  borderFocus: "#D97757",
+  // Mosen Cobalt Blue (#3B82F6 / #60A5FA) brand identity
+  accent: "#60A5FA",
+  accentSoft: "#93C5FD",
+  strong: "#F8FAFC",
+  primary: "#E5E7EB",
+  secondary: "#9CA3AF",
+  muted: "#888888",
+  dim: "#6B7280",
+  border: "#4B5563",
+  borderFocus: "#60A5FA",
   ok: "#4ADE80",
   err: "#F87171",
   warn: "#FBBF24",
-  selectedBg: "#2C303A",
-  selectedFg: "#FAFAFC",
+  selectedBg: "#1E293B",
+  selectedFg: "#F8FAFC",
 };
 
 const LIGHT_INK_COLORS: InkColors = {
-  accent: "#C45A38",
-  accentSoft: "#B04E2E",
-  strong: "#0F1014",
-  primary: "#202228",
-  secondary: "#525862",
-  muted: "#727884",
-  dim: "#949AA6",
-  border: "#D4D8E0",
-  borderFocus: "#C45A38",
+  // Deep Mosen Cobalt (#2563EB) on Warm Paper / Light terminal
+  accent: "#2563EB",
+  accentSoft: "#3B82F6",
+  strong: "#0F172A",
+  primary: "#1E293B",
+  secondary: "#475569",
+  muted: "#64748B",
+  dim: "#94A3B8",
+  border: "#CBD5E1",
+  borderFocus: "#2563EB",
   ok: "#15803D",
-  err: "#CD2B31",
+  err: "#DC2626",
   warn: "#B45309",
-  selectedBg: "#EBE4E0",
-  selectedFg: "#0F1014",
+  selectedBg: "#DBEAFE",
+  selectedFg: "#0F172A",
 };
 
 export function getInkColors(theme: ResolvedTheme = getResolvedTheme()): InkColors {
@@ -86,71 +88,71 @@ interface ThemePalette {
 }
 
 const DARK_PALETTE: ThemePalette = {
-  // Warm Clay (#D97757) single editorial accent
-  accent: "38;2;217;119;87",
-  accentBold: "1;38;2;217;119;87",
-  accentSoft: "38;2;232;155;130",
-  accentPill: "1;38;2;232;155;130;48;2;46;31;26",
-  // Swiss monochrome ink hierarchy
-  strong: "1;38;2;250;250;252",
-  primary: "38;2;232;234;238",
-  secondary: "38;2;161;168;179",
-  muted: "38;2;118;124;136",
-  dim: "38;2;88;94;106",
-  rule: "38;2;54;58;68",
+  // Mosen Cobalt Blue (#60A5FA / #3B82F6) single editorial accent
+  accent: "38;2;96;165;250",
+  accentBold: "1;38;2;96;165;250",
+  accentSoft: "38;2;147;197;253",
+  accentPill: "1;38;2;147;197;253;48;2;23;37;64",
+  // Clean Claude Code-inspired monochrome ink hierarchy
+  strong: "1;38;2;248;250;252",
+  primary: "38;2;229;231;235",
+  secondary: "38;2;156;163;175",
+  muted: "38;2;136;136;136",
+  dim: "38;2;107;114;128",
+  rule: "38;2;75;85;99",
   italic: "3;38;2;164;170;180",
-  verb: "1;38;2;148;156;168",
+  verb: "1;38;2;148;163;184",
   // Semantic status only
   ok: "38;2;74;222;128",
   err: "38;2;248;113;113",
   warn: "38;2;251;191;36",
   // Code & diffs
-  code: "38;2;240;214;202;48;2;36;38;46",
-  codeBlock: "38;2;222;226;234",
+  code: "38;2;191;219;254;48;2;30;41;59",
+  codeBlock: "38;2;226;232;240",
   diffAdd: "38;2;134;239;172;48;2;20;48;32",
   diffDel: "38;2;252;165;165;48;2;60;24;28",
-  diffHunk: "38;2;125;174;214",
-  selectedRow: "1;38;2;250;250;252;48;2;44;48;58",
-  // Restrained editorial syntax tones
-  synKeyword: "38;2;226;142;114",
+  diffHunk: "38;2;125;211;252",
+  selectedRow: "1;38;2;248;250;252;48;2;30;41;59",
+  // Restrained Cobalt-tinted syntax tones
+  synKeyword: "38;2;125;180;252",
   synString: "38;2;158;212;176",
   synNumber: "38;2;232;196;130",
-  synComment: "3;38;2;108;114;126",
-  synType: "38;2;152;195;236",
+  synComment: "3;38;2;112;122;138",
+  synType: "38;2;165;180;252",
 };
 
 const LIGHT_PALETTE: ThemePalette = {
-  // Deepened Terracotta (#C45A38) for WCAG AA contrast on warm paper
-  accent: "38;2;196;90;56",
-  accentBold: "1;38;2;196;90;56",
-  accentSoft: "38;2;176;78;46",
-  accentPill: "1;38;2;176;78;46;48;2;249;235;230",
+  // Deep Mosen Cobalt (#2563EB) for WCAG AA contrast on light terminals
+  accent: "38;2;37;99;235",
+  accentBold: "1;38;2;37;99;235",
+  accentSoft: "38;2;59;130;246",
+  accentPill: "1;38;2;29;78;216;48;2;219;234;254",
   // High-contrast ink on light background
-  strong: "1;38;2;15;16;20",
-  primary: "38;2;32;34;40",
-  secondary: "38;2;82;88;98",
-  muted: "38;2;114;120;132",
-  dim: "38;2;148;154;166",
-  rule: "38;2;212;216;224",
-  italic: "3;38;2;92;98;110",
-  verb: "1;38;2;92;98;110",
+  strong: "1;38;2;15;23;42",
+  primary: "38;2;30;41;59",
+  secondary: "38;2;71;85;105",
+  muted: "38;2;100;116;139",
+  dim: "38;2;148;163;184",
+  rule: "38;2;203;213;225",
+  italic: "3;38;2;71;85;105",
+  verb: "1;38;2;71;85;105",
   // Semantic status
   ok: "38;2;21;128;61",
-  err: "38;2;205;43;49",
+  err: "38;2;220;38;38",
   warn: "38;2;180;83;9",
   // Code & diffs
-  code: "38;2;146;58;32;48;2;242;239;236",
-  codeBlock: "38;2;36;40;48",
+  code: "38;2;30;64;175;48;2;239;246;255",
+  codeBlock: "38;2;30;41;59",
   diffAdd: "38;2;20;83;45;48;2;220;252;231",
   diffDel: "38;2;127;29;29;48;2;254;226;226",
   diffHunk: "38;2;37;99;235",
-  selectedRow: "1;38;2;15;16;20;48;2;235;228;224",
+  selectedRow: "1;38;2;15;23;42;48;2;219;234;254",
   // Restrained light syntax tones
-  synKeyword: "38;2;186;76;42",
-  synString: "38;2;26;118;68",
-  synNumber: "38;2;154;102;16",
-  synComment: "3;38;2;134;140;152",
-  synType: "38;2;38;96;168",
+  synKeyword: "38;2;37;99;235",
+  synString: "38;2;21;128;61",
+  synNumber: "38;2;161;98;7",
+  synComment: "3;38;2;134;144;160",
+  synType: "38;2;79;70;229",
 };
 
 let activeThemeMode: ThemeMode = "auto";

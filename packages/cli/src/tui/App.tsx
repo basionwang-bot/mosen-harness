@@ -5,8 +5,10 @@ import { Box, Static, useApp, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CliConfigOverrides, ResolvedCliConfig } from "../config.js";
 import {
+  clearAccountSession,
   globalSettingsPath,
   listPresetModelsForProvider,
+  PROVIDER_PRESETS,
   resolveCliConfig,
   saveGlobalSettings,
 } from "../config.js";
@@ -28,7 +30,7 @@ import {
 } from "../theme.js";
 import { CLI_TOOL_META, createCliTools } from "../tools.js";
 import { Composer } from "./Composer.js";
-import { ApprovalModal, FirstRunSetupModal, PickerModal } from "./Overlays.js";
+import { ApprovalModal, LoginModal, PickerModal } from "./Overlays.js";
 import { HistoryItemView, LiveTurnView, StatusBar } from "./TurnViews.js";
 import type {
   ActivePickerModal,
@@ -42,6 +44,14 @@ import { accumulateMetrics, emptyCumulative, SLASH_COMMANDS } from "./types.js";
 function shortHome(dirPath: string): string {
   const home = homedir();
   return dirPath.startsWith(home) ? `~${dirPath.slice(home.length)}` : dirPath;
+}
+
+function providerShortLabel(cfg: ResolvedCliConfig): string {
+  if (cfg.provider === "mosen-cloud") {
+    return cfg.account?.plan ? `Mosen ${cfg.account.plan}` : "Mosen Cloud";
+  }
+  const preset = PROVIDER_PRESETS.find((p) => p.id === cfg.provider);
+  return preset?.shortTag ?? cfg.provider;
 }
 
 function extractBashPreview(text: string): string[] {
@@ -61,6 +71,8 @@ export interface MosenTuiAppProps {
   overrides: CliConfigOverrides;
   gitBranch?: string;
   gitDirty?: boolean;
+  startInLogin?: boolean;
+  initialLoginProvider?: string;
   initialSession?: {
     id: string;
     createdAt: number;
@@ -74,7 +86,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
   const { cwd, overrides, gitBranch, gitDirty, onExitCode } = props;
   const { exit } = useApp();
   const { columns } = useWindowSize();
-  const width = Math.max(58, Math.min(114, (columns || 92) - 1));
+  const width = Math.max(58, Math.min(116, (columns || 96) - 1));
 
   const nextIdRef = useRef(1);
   const nextId = useCallback(() => {
@@ -84,7 +96,19 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
   }, []);
 
   const [config, setConfig] = useState<ResolvedCliConfig | undefined>(props.initialConfig);
-  const [needsSetup, setNeedsSetup] = useState<boolean>(!props.initialConfig);
+  const [loginModalState, setLoginModalState] = useState<
+    { open: true; initialProvider?: string; title?: string } | undefined
+  >(
+    !props.initialConfig || props.startInLogin
+      ? {
+          open: true,
+          initialProvider: props.initialLoginProvider,
+          title: props.initialConfig
+            ? "Connect Account or API Key (/login)"
+            : "Welcome to Mosen Code — Sign in or paste DeepSeek / API Key",
+        }
+      : undefined,
+  );
   const [themeVersion, setThemeVersion] = useState<number>(0);
   const [permissionMode, setPermissionMode] = useState<"ask" | "auto">(
     props.initialConfig?.permissionMode ?? "ask",
@@ -115,6 +139,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         cwdDisplay: shortHome(cwd),
         branch: gitBranch,
         dirty: gitDirty,
+        accountLabel: providerShortLabel(props.initialConfig),
         ...(props.initialSession
           ? {
               resumedNote: `Resumed session ${props.initialSession.id.slice(0, 14)} (${props.initialSession.messages.length} msgs)`,
@@ -148,7 +173,6 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | undefined>(undefined);
   const [activePicker, setActivePicker] = useState<ActivePickerModal | undefined>(undefined);
 
-  // Smooth spinner timer ONLY while busy (zero idle CPU!)
   const [spinnerTick, setSpinnerTick] = useState<{ frame: number; now: number }>({
     frame: 0,
     now: Date.now(),
@@ -288,9 +312,11 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           const argsObj = (ev.args ?? {}) as Record<string, unknown>;
           const verb = meta?.verb ?? ev.toolName.slice(0, 5).toUpperCase();
           const target = meta ? meta.targetLabel(argsObj) : ev.toolName;
+          const label = meta ? meta.displayLabel(argsObj) : `${ev.toolName}()`;
           const item: ToolCallItem = {
             id: ev.toolCallId,
             toolName: ev.toolName,
+            label,
             verb,
             target,
             status: "running",
@@ -298,7 +324,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           };
           liveToolsRef.current = [...liveToolsRef.current, item];
           setLiveTools(liveToolsRef.current);
-          setPhase(`${verb} ${truncateDisplay(target, 42)}`);
+          setPhase(truncateDisplay(label, 48));
           return;
         }
         if (ev.type === "tool_execution_end") {
@@ -332,8 +358,8 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
             const speculative =
               !ev.isError &&
               ev.durationMs !== undefined &&
-              ev.durationMs >= 4 &&
-              uiElapsed < ev.durationMs * 0.5;
+              ((ev.durationMs >= 4 && uiElapsed < ev.durationMs * 0.5) ||
+                (ev.durationMs >= 1 && uiElapsed <= 1));
             return {
               ...t,
               status: ev.isError ? "error" : "done",
@@ -353,7 +379,6 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
     [cwd, nextId, pushHistory, systemPrompt],
   );
 
-  // Initialize loop once on mount when config is available
   useEffect(() => {
     if (config && !loopRef.current) {
       buildLoop(config, props.initialSession?.messages);
@@ -391,6 +416,12 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
     onExitCode(0);
     setTimeout(() => exit(), 30);
   }, [exit, nextId, onExitCode, persistSession, pushHistory]);
+
+  const handleCyclePermission = useCallback(() => {
+    const next: "ask" | "auto" = permissionModeRef.current === "ask" ? "auto" : "ask";
+    permissionModeRef.current = next;
+    setPermissionMode(next);
+  }, []);
 
   const runUserTurn = useCallback(
     async (userText: string, pasteSummary?: string) => {
@@ -456,7 +487,6 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         setIsBusy(false);
         persistSession();
 
-        // Drain next queued follow-up if the user typed ahead while streaming
         const nextQueued = queuedPromptsRef.current.shift();
         setQueuedPrompts(queuedPromptsRef.current.map((q) => q.pasteSummary ?? q.text));
         if (nextQueued) {
@@ -474,24 +504,43 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
   }, []);
 
   const applyModelSwitch = useCallback(
-    (nextModelSpec: string) => {
+    (rawSelection: string) => {
       if (!config) return;
-      const knownProviderPrefix =
-        nextModelSpec.includes("/") &&
-        [
-          "deepseek",
-          "anthropic",
-          "openai",
-          "openrouter",
-          "google",
-          "gemini",
-          "openai-compatible",
-        ].includes(nextModelSpec.slice(0, nextModelSpec.indexOf("/")));
+      if (rawSelection === "__add_provider__") {
+        setLoginModalState({ open: true });
+        return;
+      }
+
+      let targetProvider: string | undefined;
+      let targetModel = rawSelection;
+      if (rawSelection.includes("::")) {
+        const idx = rawSelection.indexOf("::");
+        targetProvider = rawSelection.slice(0, idx);
+        targetModel = rawSelection.slice(idx + 2);
+      } else if (rawSelection.includes("/")) {
+        const idx = rawSelection.indexOf("/");
+        const head = rawSelection.slice(0, idx);
+        if (
+          [
+            "mosen-cloud",
+            "deepseek",
+            "anthropic",
+            "openai",
+            "openrouter",
+            "google",
+            "gemini",
+            "openai-compatible",
+          ].includes(head)
+        ) {
+          targetProvider = head;
+          targetModel = rawSelection.slice(idx + 1);
+        }
+      }
 
       const refreshed = resolveCliConfig(cwd, {
         ...overrides,
-        provider: knownProviderPrefix ? undefined : config.provider,
-        model: nextModelSpec,
+        provider: targetProvider ?? config.provider,
+        model: targetModel,
         thinkingLevel: config.thinkingLevel,
         permissionMode: permissionModeRef.current,
         theme: config.theme,
@@ -501,11 +550,13 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         pushHistory({
           id: nextId(),
           kind: "notice",
-          tone: "err",
-          text: `Could not resolve credentials for ${nextModelSpec}`,
+          tone: "warn",
+          text: `No API key configured for ${targetProvider ?? rawSelection}`,
+          detail: "run /login to paste your API key",
         });
         return;
       }
+
       const existingMsgs = loopRef.current?.state.messages;
       setConfig(refreshed);
       buildLoop(refreshed, existingMsgs);
@@ -513,8 +564,8 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         id: nextId(),
         kind: "notice",
         tone: "ok",
-        text: `Switched model to ${refreshed.modelId}`,
-        detail: refreshed.provider,
+        text: `Switched to ${refreshed.modelId}`,
+        detail: providerShortLabel(refreshed),
       });
     },
     [buildLoop, config, cwd, nextId, overrides, pushHistory],
@@ -531,6 +582,43 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         return;
       }
 
+      if (cmd === "/login") {
+        const lower = arg.toLowerCase();
+        const initialProv =
+          lower === "deepseek"
+            ? "deepseek"
+            : lower === "mosen" || lower === "cloud"
+              ? "mosen-cloud"
+              : lower === "anthropic" ||
+                  lower === "openai" ||
+                  lower === "openrouter" ||
+                  lower === "google"
+                ? lower
+                : undefined;
+        setLoginModalState({ open: true, initialProvider: initialProv });
+        return;
+      }
+
+      if (cmd === "/logout") {
+        clearAccountSession();
+        const refreshed = resolveCliConfig(cwd, overrides);
+        if (refreshed) {
+          setConfig(refreshed);
+          buildLoop(refreshed, loopRef.current?.state.messages);
+          pushHistory({
+            id: nextId(),
+            kind: "notice",
+            tone: "ok",
+            text: "Signed out of Mosen Account",
+            detail: `fell back to ${refreshed.provider} / ${refreshed.modelId}`,
+          });
+        } else {
+          setConfig(undefined);
+          setLoginModalState({ open: true, title: "Signed out — Connect Account or API Key" });
+        }
+        return;
+      }
+
       if (cmd === "/help") {
         pushHistory({
           id: nextId(),
@@ -543,7 +631,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
             accent: true,
           })),
           footer:
-            "Shortcuts: / live menu · Tab complete · Shift+Enter newline · Cmd+V paste · Esc abort",
+            "Keys: Shift+Tab cycle permissions · Shift+Enter newline · Cmd+V paste · Esc stop",
         });
         return;
       }
@@ -576,7 +664,8 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           id: nextId(),
           kind: "notice",
           tone: "ok",
-          text: `Permission mode set to ${nextMode}`,
+          text: `Permission mode: ${nextMode}`,
+          detail: "tip: Shift+Tab cycles anytime",
         });
         return;
       }
@@ -596,7 +685,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
             kind: "notice",
             tone: "ok",
             text: `Theme set to ${chosen}`,
-            detail: `resolved: ${getResolvedTheme()}`,
+            detail: `Mosen Cobalt Blue (${getResolvedTheme()})`,
           });
         };
         const lower = arg.toLowerCase();
@@ -605,13 +694,13 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           return;
         }
         setActivePicker({
-          title: "Select terminal palette",
+          title: "Select Mosen Blue Theme",
           searchable: false,
           defaultIndex: config.theme === "dark" ? 1 : config.theme === "light" ? 2 : 0,
           choices: [
             { value: "auto", label: "auto", hint: `detected: ${getResolvedTheme()}` },
-            { value: "dark", label: "dark", hint: "Obsidian Ink + Warm Clay" },
-            { value: "light", label: "light", hint: "Warm Paper + Terracotta" },
+            { value: "dark", label: "dark", hint: "Obsidian + Mosen Cobalt Blue" },
+            { value: "light", label: "light", hint: "Light Paper + Deep Cobalt" },
           ],
           onSelect: (val) => {
             setActivePicker(undefined);
@@ -622,7 +711,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         return;
       }
 
-      if (cmd === "/thinking") {
+      if (cmd === "/thinking" || cmd === "/effort") {
         const alias: Record<string, LoopThinkingLevel> = {
           off: "off",
           low: "low",
@@ -649,7 +738,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         setActivePicker({
           title: "Select thinking effort",
           searchable: false,
-          defaultIndex: ["off", "low", "medium", "high"].indexOf(config.thinkingLevel),
+          defaultIndex: Math.max(0, ["off", "low", "medium", "high"].indexOf(config.thinkingLevel)),
           choices: [
             { value: "off", label: "off", hint: "fastest" },
             { value: "low", label: "low", hint: "light reasoning" },
@@ -670,39 +759,44 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           applyModelSwitch(arg);
           return;
         }
-        if (config.configuredModels.length > 0) {
-          const curIdx = Math.max(
-            0,
-            config.configuredModels.findIndex((e) => e.id === config.modelId),
-          );
-          setActivePicker({
-            title: `Select Model (${config.provider})`,
-            searchable: true,
-            defaultIndex: curIdx,
-            choices: config.configuredModels.map((entry) => ({
-              value: entry.id,
-              label: entry.label ? `${entry.label}  ${entry.id}` : entry.id,
-              hint: entry.id === config.modelId ? "current" : entry.description,
-            })),
-            onSelect: (val) => {
-              setActivePicker(undefined);
-              applyModelSwitch(val);
-            },
-            onCancel: () => setActivePicker(undefined),
-          });
-          return;
-        }
-        const candidates = listPresetModelsForProvider(config.models, config.provider).slice(0, 24);
-        const curIdx = Math.max(0, candidates.indexOf(config.modelId));
+        const choices =
+          config.configuredModels.length > 0
+            ? config.configuredModels.map((entry) => {
+                const prov = entry.provider ?? config.provider;
+                const isCurrent = entry.id === config.modelId && prov === config.provider;
+                return {
+                  value: `${prov}::${entry.id}`,
+                  label:
+                    entry.label && entry.label !== entry.id
+                      ? `${entry.label}  ${entry.id}`
+                      : entry.id,
+                  hint: isCurrent ? "current" : (entry.description ?? prov),
+                };
+              })
+            : listPresetModelsForProvider(config.models, config.provider)
+                .slice(0, 24)
+                .map((id) => ({
+                  value: `${config.provider}::${id}`,
+                  label: id,
+                  hint: id === config.modelId ? "current" : config.provider,
+                }));
+
+        choices.push({
+          value: "__add_provider__",
+          label: "+ Connect DeepSeek / Mosen Account / API Key…",
+          hint: "/login",
+        });
+
+        const curIdx = Math.max(
+          0,
+          choices.findIndex((c) => c.hint === "current"),
+        );
+
         setActivePicker({
-          title: `Select Model (${config.provider})`,
-          searchable: candidates.length > 6,
+          title: `Select Model (${config.savedProviders.length || 1} connected)`,
+          searchable: true,
           defaultIndex: curIdx,
-          choices: candidates.map((id) => ({
-            value: id,
-            label: id,
-            ...(id === config.modelId ? { hint: "current" } : {}),
-          })),
+          choices,
           onSelect: (val) => {
             setActivePicker(undefined);
             applyModelSwitch(val);
@@ -816,26 +910,29 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           kind: "card",
           title: "Active Configuration",
           rows: [
-            { label: "Provider", value: config.provider },
-            { label: "Model", value: config.modelId },
+            { label: "Active provider", value: providerShortLabel(config), accent: true },
+            { label: "Active model", value: config.modelId },
+            {
+              label: "Saved providers",
+              value:
+                config.savedProviders.length > 0
+                  ? config.savedProviders.join(", ")
+                  : config.provider,
+            },
+            ...(config.account
+              ? [
+                  {
+                    label: "Mosen Account",
+                    value: config.account.email ?? config.account.plan ?? "Signed in",
+                  },
+                ]
+              : []),
             ...(config.baseUrl ? [{ label: "Endpoint", value: config.baseUrl }] : []),
             { label: "Theme", value: `${config.theme} (${getResolvedTheme()})` },
             { label: "Credential", value: config.source },
-            { label: "Settings", value: shortHome(globalSettingsPath()) },
+            { label: "Settings file", value: shortHome(globalSettingsPath()) },
           ],
-        });
-        setActivePicker({
-          title: "Configuration Action",
-          searchable: false,
-          choices: [
-            { value: "keep", hotkey: "k", label: "Keep current configuration" },
-            { value: "reconfigure", hotkey: "r", label: "Configure new provider / API key" },
-          ],
-          onSelect: (val) => {
-            setActivePicker(undefined);
-            if (val === "reconfigure") setNeedsSetup(true);
-          },
-          onCancel: () => setActivePicker(undefined),
+          footer: "Run /login anytime to add DeepSeek API Key or sign into Mosen Account.",
         });
         return;
       }
@@ -848,7 +945,7 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         detail: "type /help",
       });
     },
-    [applyModelSwitch, buildLoop, config, cwd, handleExit, nextId, pushHistory],
+    [applyModelSwitch, buildLoop, config, cwd, handleExit, nextId, overrides, pushHistory],
   );
 
   const handleSubmit = useCallback(
@@ -889,34 +986,46 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
   const ctxWindow = config?.model.contextWindow || 128_000;
   const ctxPct = ctxTokens > 0 ? Math.min(100, Math.round((ctxTokens / ctxWindow) * 100)) : 0;
 
-  if (needsSetup) {
+  if (loginModalState?.open) {
     return (
       <Box flexDirection="column" paddingTop={1} width={width}>
-        <FirstRunSetupModal
+        <LoginModal
           cwd={cwd}
           colors={colors}
           width={width}
-          onComplete={(resolved) => {
+          initialProvider={loginModalState.initialProvider}
+          title={loginModalState.title}
+          onComplete={(resolved, notice) => {
             setThemeMode(resolved.theme);
+            const hadConfig = Boolean(config);
             setConfig(resolved);
             setPermissionMode(resolved.permissionMode);
-            setNeedsSetup(false);
-            buildLoop(resolved);
+            setLoginModalState(undefined);
+            buildLoop(resolved, loopRef.current?.state.messages);
+            if (!hadConfig) {
+              pushHistory({
+                id: nextId(),
+                kind: "banner",
+                version: CLI_VERSION,
+                modelId: resolved.modelId,
+                provider: resolved.provider,
+                thinkingLevel: resolved.thinkingLevel,
+                cwdDisplay: shortHome(cwd),
+                branch: gitBranch,
+                dirty: gitDirty,
+                accountLabel: providerShortLabel(resolved),
+              });
+            }
             pushHistory({
               id: nextId(),
-              kind: "banner",
-              version: CLI_VERSION,
-              modelId: resolved.modelId,
-              provider: resolved.provider,
-              thinkingLevel: resolved.thinkingLevel,
-              cwdDisplay: shortHome(cwd),
-              branch: gitBranch,
-              dirty: gitDirty,
+              kind: "notice",
+              tone: "ok",
+              text: notice,
             });
           }}
           onCancel={() => {
             if (config) {
-              setNeedsSetup(false);
+              setLoginModalState(undefined);
             } else {
               onExitCode(0);
               exit();
@@ -931,12 +1040,10 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
 
   return (
     <Box flexDirection="column" width={width}>
-      {/* Immutable scrollback history — rendered once natively into terminal scrollback */}
       <Static items={history}>
         {(entry) => <HistoryItemView key={entry.id} entry={entry} colors={colors} width={width} />}
       </Static>
 
-      {/* Active live turn (in-place tool cards + smooth streaming Markdown + spinner) */}
       {isBusy ? (
         <LiveTurnView
           phase={phase}
@@ -951,7 +1058,6 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
         />
       ) : null}
 
-      {/* Interactive Modal (Approval Diff or Searchable Picker) OR Always-Mounted Composer */}
       {pendingApproval ? (
         <ApprovalModal approval={pendingApproval} colors={colors} width={width} />
       ) : activePicker ? (
@@ -966,15 +1072,16 @@ export function MosenTuiApp(props: MosenTuiAppProps) {
           history={promptHistory}
           slashCommands={SLASH_COMMANDS}
           onSubmit={handleSubmit}
+          onCyclePermission={handleCyclePermission}
           onAbort={handleAbort}
           onExit={handleExit}
         />
       )}
 
-      {/* Persistent single-line bottom status bar */}
       {config ? (
         <StatusBar
           modelId={config.modelId}
+          providerLabel={providerShortLabel(config)}
           thinkingLevel={config.thinkingLevel}
           permissionMode={permissionMode}
           ctxPct={ctxPct}

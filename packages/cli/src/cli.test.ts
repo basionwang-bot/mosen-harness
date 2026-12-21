@@ -7,7 +7,7 @@ import type { LoopStreamFn } from "@mosen/harness";
 import { MosenAgentLoop } from "@mosen/harness";
 import { renderToString } from "ink";
 import { describe, expect, it } from "vitest";
-import { resolveCliConfig } from "./config.js";
+import { resolveCliConfig, saveAccountSession, saveProviderProfile } from "./config.js";
 import { FileToolOutputStore } from "./session.js";
 import {
   computeDiffStats,
@@ -69,7 +69,7 @@ describe("@mosen/cli core modules", () => {
     try {
       const ds = resolveCliConfig(tmp, {}, { DEEPSEEK_API_KEY: "test-ds-key" });
       expect(ds?.provider).toBe("deepseek");
-      expect(ds?.modelId).toBe("deepseek-flash");
+      expect(ds?.modelId).toBe("deepseek-chat");
       expect(ds?.source).toBe("env:DEEPSEEK_API_KEY");
 
       const claude = resolveCliConfig(
@@ -105,6 +105,31 @@ describe("@mosen/cli core modules", () => {
       expect(custom?.baseUrl).toBe("https://custom-proxy.example.test");
       expect(custom?.modelId).toBe("custom/model-a");
       expect(custom?.configuredModels).toHaveLength(1);
+
+      // Adding DeepSeek BYOK preserves existing custom provider in multi-provider registry!
+      saveProviderProfile(
+        "deepseek",
+        { apiKey: "sk-ds-demo", defaultModel: "deepseek-chat" },
+        true,
+      );
+      const dsSaved = resolveCliConfig(tmp, {}, {});
+      expect(dsSaved?.provider).toBe("deepseek");
+      expect(dsSaved?.modelId).toBe("deepseek-chat");
+      expect(dsSaved?.savedProviders).toContain("deepseek");
+      expect(dsSaved?.savedProviders).toContain("anthropic");
+
+      // Switching back to anthropic still resolves the preserved profile
+      const backToAnt = resolveCliConfig(tmp, { provider: "anthropic" }, {});
+      expect(backToAnt?.baseUrl).toBe("https://custom-proxy.example.test");
+
+      // Mosen Account login saves cleanly alongside BYOK providers
+      saveAccountSession(
+        { gatewayUrl: "https://gateway.example.test", token: "mosen-tok", plan: "Pro" },
+        true,
+      );
+      const cloudCfg = resolveCliConfig(tmp, {}, {});
+      expect(cloudCfg?.provider).toBe("mosen-cloud");
+      expect(cloudCfg?.account?.plan).toBe("Pro");
     } finally {
       if (prevHome === undefined) delete process.env.MOSEN_HOME;
       else process.env.MOSEN_HOME = prevHome;
@@ -199,6 +224,7 @@ describe("@mosen/cli core modules", () => {
       renderToString(
         StatusBar({
           modelId: "gpt-6.2-sol",
+          providerLabel: "Mosen Pro",
           thinkingLevel: "medium",
           permissionMode: "ask",
           ctxPct: 14,
@@ -209,6 +235,7 @@ describe("@mosen/cli core modules", () => {
       ),
     );
     expect(statusStr).toContain("gpt-6.2-sol");
+    expect(statusStr).toContain("Mosen Pro");
     expect(statusStr).toContain("ctx 14%");
   });
 

@@ -24,6 +24,10 @@ export function renderMarkdownToAnsi(markdown: string): string {
   return out.replace(/\n$/, "");
 }
 
+/**
+ * Claude Code-style open welcome header featuring Mosen's signature Cobalt Blue
+ * pixel companion sprite (`Boopface`) alongside crisp 4-line session metadata.
+ */
 export function WelcomeCard(props: {
   entry: Extract<HistoryEntry, { kind: "banner" }>;
   colors: InkColors;
@@ -31,39 +35,58 @@ export function WelcomeCard(props: {
 }) {
   const { entry, colors, width } = props;
   const branchText = entry.branch ? ` (${entry.branch}${entry.dirty ? "*" : ""})` : "";
+  const maxDir = Math.max(24, width - 28);
 
   return (
-    <Box flexDirection="column" marginBottom={1} width={width}>
-      <Box
-        borderStyle="round"
-        borderColor={colors.border}
-        paddingX={1}
-        flexDirection="column"
-        width={width}
-      >
-        <Box justifyContent="space-between">
+    <Box flexDirection="column" marginTop={1} marginBottom={1} width={width}>
+      <Box>
+        {/* Mosen Cobalt Blue Pixel Companion */}
+        <Box flexDirection="column" marginRight={2}>
+          <Text color={colors.accent}> ▄▄████▄▄ </Text>
           <Text>
-            <Text color={colors.accent} bold>
-              ✦ Mosen Code
+            <Text color={colors.accent}> █▀ </Text>
+            <Text color={colors.accentSoft}>▗▖▗▖</Text>
+            <Text color={colors.accent}> ▀█ </Text>
+          </Text>
+          <Text color={colors.accent}> ▀█▄▄▄▄▄▄█▀ </Text>
+          <Text color={colors.accentSoft}> ▘▘ ▝▝ </Text>
+        </Box>
+
+        {/* Crisp Claude Code-style session summary */}
+        <Box flexDirection="column" flexGrow={1}>
+          <Text>
+            <Text color={colors.strong} bold>
+              Mosen Code
             </Text>{" "}
             <Text color={colors.muted}>v{entry.version}</Text>
-          </Text>
-          <Text color={colors.muted}>Mosen Harness v2</Text>
-        </Box>
-        <Box justifyContent="space-between">
-          <Text color={colors.secondary}>
-            {entry.modelId} <Text color={colors.muted}>({entry.thinkingLevel})</Text>
             <Text color={colors.dim}> · </Text>
-            {truncateDisplay(entry.cwdDisplay, Math.max(20, width - 46))}
+            <Text color={colors.accent}>Mosen Harness v2</Text>
+          </Text>
+          <Text color={colors.secondary}>
+            {entry.modelId}
+            <Text color={colors.dim}> · </Text>
+            <Text color={colors.muted}>{entry.thinkingLevel}</Text>
+            <Text color={colors.dim}> · </Text>
+            <Text color={entry.accountLabel ? colors.accentSoft : colors.muted}>
+              {entry.accountLabel ?? entry.provider}
+            </Text>
+          </Text>
+          <Text color={colors.muted}>
+            {truncateDisplay(entry.cwdDisplay, maxDir)}
             {branchText ? <Text color={colors.accent}>{branchText}</Text> : null}
           </Text>
+          <Text color={colors.dim}>
+            {entry.resumedNote
+              ? `↺ ${entry.resumedNote}`
+              : "/login (Mosen Account · DeepSeek Key) · /model · /help"}
+          </Text>
         </Box>
-        {entry.resumedNote ? <Text color={colors.ok}>↺ {entry.resumedNote}</Text> : null}
       </Box>
     </Box>
   );
 }
 
+/** Claude Code-style natural tool row (`● Read(path)` + `⎿` quiet preview). */
 export function ToolCallRow(props: {
   tool: ToolCallItem;
   colors: InkColors;
@@ -75,11 +98,7 @@ export function ToolCallRow(props: {
   const isRunning = tool.status === "running";
   const isError = tool.status === "error";
 
-  const icon = isRunning
-    ? SPINNER_FRAMES[spinnerFrame % SPINNER_FRAMES.length]!
-    : isError
-      ? "✗"
-      : "●";
+  const icon = isRunning ? SPINNER_FRAMES[spinnerFrame % SPINNER_FRAMES.length]! : "●";
   const iconColor = isRunning ? colors.accent : isError ? colors.err : colors.ok;
 
   const durationText = isRunning
@@ -88,20 +107,18 @@ export function ToolCallRow(props: {
       ? formatDuration(tool.durationMs)
       : "";
 
-  const rightWidth = (tool.speculative ? 3 : 0) + durationText.length + 4;
+  const rightWidth = (tool.speculative ? 3 : 0) + durationText.length + 3;
   const metaText = tool.meta ? ` · ${tool.meta}` : "";
-  const maxTarget = Math.max(18, width - 16 - metaText.length - rightWidth);
+  const maxLabel = Math.max(20, width - 8 - metaText.length - rightWidth);
 
   return (
     <Box flexDirection="column" width={width}>
       <Box justifyContent="space-between">
         <Text>
-          {"  "}
           <Text color={iconColor}>{icon}</Text>{" "}
-          <Text color={colors.secondary} bold>
-            {padEndDisplay(tool.verb, 5)}
-          </Text>{" "}
-          <Text color={colors.primary}>{truncateDisplay(tool.target, maxTarget)}</Text>
+          <Text color={colors.strong} bold>
+            {truncateDisplay(tool.label, maxLabel)}
+          </Text>
           {metaText ? <Text color={colors.muted}>{metaText}</Text> : null}
         </Text>
         <Text>
@@ -115,8 +132,8 @@ export function ToolCallRow(props: {
               key={`peek-${tool.id}-${i}-${line.slice(0, 12)}`}
               color={isError ? colors.err : colors.muted}
             >
-              {"    ⎿ "}
-              {truncateDisplay(line, Math.max(20, width - 8))}
+              {"  ⎿  "}
+              {truncateDisplay(line, Math.max(20, width - 6))}
             </Text>
           ))
         : null}
@@ -128,7 +145,7 @@ export function TurnFooter(props: { summary: TurnSummaryData; colors: InkColors 
   const { summary, colors } = props;
   return (
     <Box marginTop={1}>
-      <Text color={colors.muted}>
+      <Text color={colors.dim}>
         {"  "}
         {formatDuration(summary.wallMs)} · {formatTokens(summary.inputTokens)} in /{" "}
         {formatTokens(summary.outputTokens)} out
@@ -136,7 +153,7 @@ export function TurnFooter(props: { summary: TurnSummaryData; colors: InkColors 
           ? ` · ${summary.logicalCalls} ${summary.logicalCalls === 1 ? "tool" : "tools"}`
           : ""}
         {summary.speculativeReused > 0 ? (
-          <Text color={colors.accentSoft}>
+          <Text color={colors.accent}>
             {" "}
             · ⚡{summary.speculativeReused} early
             {summary.overlapMs > 0 ? ` -${summary.overlapMs}ms` : ""}
@@ -221,9 +238,9 @@ export function HistoryItemView(props: { entry: HistoryEntry; colors: InkColors;
           ? colors.warn
           : entry.tone === "err"
             ? colors.err
-            : colors.secondary;
+            : colors.accent;
     return (
-      <Box marginTop={1} paddingLeft={1} width={width}>
+      <Box marginTop={1} width={width}>
         <Text color={color}>{glyph} </Text>
         <Text color={colors.primary}>{entry.text}</Text>
         {entry.detail ? <Text color={colors.muted}> {entry.detail}</Text> : null}
@@ -231,37 +248,34 @@ export function HistoryItemView(props: { entry: HistoryEntry; colors: InkColors;
     );
   }
 
-  // Structured info card (/help, /metrics, /sessions, /config)
+  // Open Claude Code-style hairline section for /help, /metrics, /sessions, /config
+  const ruleLine = "─".repeat(Math.max(20, width));
   return (
-    <Box
-      borderStyle="round"
-      borderColor={colors.border}
-      paddingX={1}
-      marginTop={1}
-      flexDirection="column"
-      width={width}
-    >
-      <Box justifyContent="space-between" marginBottom={1}>
+    <Box flexDirection="column" marginTop={1} marginBottom={1} width={width}>
+      <Box justifyContent="space-between">
         <Text color={colors.strong} bold>
-          {entry.title}
+          <Text color={colors.accent}>●</Text> {entry.title}
         </Text>
         {entry.subtitle ? <Text color={colors.muted}>{entry.subtitle}</Text> : null}
       </Box>
-      {entry.rows.map((row, idx) => (
-        <Box key={`card-${row.label}-${idx}`}>
-          <Text color={row.accent ? colors.accent : colors.muted}>
-            {padEndDisplay(row.label, 18)}
-          </Text>
-          <Text color={colors.primary} wrap="wrap">
-            {row.value}
-          </Text>
-        </Box>
-      ))}
+      <Box flexDirection="column" marginTop={1} paddingLeft={2}>
+        {entry.rows.map((row, idx) => (
+          <Box key={`card-${row.label}-${idx}`}>
+            <Text color={row.accent ? colors.accent : colors.muted}>
+              {padEndDisplay(row.label, 18)}
+            </Text>
+            <Text color={colors.primary} wrap="wrap">
+              {row.value}
+            </Text>
+          </Box>
+        ))}
+      </Box>
       {entry.footer ? (
-        <Box marginTop={1}>
+        <Box marginTop={1} paddingLeft={2}>
           <Text color={colors.dim}>{entry.footer}</Text>
         </Box>
       ) : null}
+      <Text color={colors.border}>{ruleLine}</Text>
     </Box>
   );
 }
@@ -313,15 +327,15 @@ export function LiveTurnView(props: {
       {streamingText ? <MarkdownBlock text={streamingText} width={width} /> : null}
 
       {!hasRunningTool ? (
-        <Box paddingLeft={2} marginTop={streamingText || tools.length > 0 ? 1 : 0}>
+        <Box marginTop={streamingText || tools.length > 0 ? 1 : 0}>
           <Text color={colors.accent}>{spinnerGlyph} </Text>
-          <Text color={colors.secondary}>{phase}</Text>
-          <Text color={colors.muted}> ({elapsed}s · Esc to stop)</Text>
+          <Text color={colors.secondary}>{phase}…</Text>
+          <Text color={colors.dim}> ({elapsed}s · esc to interrupt)</Text>
         </Box>
       ) : null}
 
       {queuedPrompts.length > 0 ? (
-        <Box paddingLeft={2} marginTop={1}>
+        <Box marginTop={1}>
           <Text color={colors.warn}>
             ↳ Queued ({queuedPrompts.length}):{" "}
             {truncateDisplay(queuedPrompts[0]!, Math.max(20, width - 22))}
@@ -332,8 +346,10 @@ export function LiveTurnView(props: {
   );
 }
 
+/** Claude Code-style bottom status line with Shift+Tab auto mode badge & Mosen Cobalt Blue accent. */
 export function StatusBar(props: {
   modelId: string;
+  providerLabel: string;
   thinkingLevel: string;
   permissionMode: "ask" | "auto";
   ctxPct: number;
@@ -341,29 +357,46 @@ export function StatusBar(props: {
   colors: InkColors;
   width: number;
 }) {
-  const { modelId, thinkingLevel, permissionMode, ctxPct, isBusy, colors, width } = props;
+  const { modelId, providerLabel, thinkingLevel, permissionMode, ctxPct, isBusy, colors, width } =
+    props;
   const shortThink = thinkingLevel === "medium" ? "med" : thinkingLevel;
   const ctxColor = ctxPct >= 90 ? colors.err : ctxPct >= 75 ? colors.warn : colors.muted;
 
   return (
     <Box justifyContent="space-between" paddingX={1} width={width}>
       <Text>
-        <Text color={colors.secondary}>{modelId}</Text>
-        <Text color={colors.dim}> · </Text>
-        <Text color={colors.muted}>{shortThink}</Text>
-        {ctxPct > 0 ? (
+        {permissionMode === "auto" ? (
           <>
-            <Text color={colors.dim}> · </Text>
-            <Text color={ctxColor}>ctx {ctxPct}%</Text>
+            <Text color={colors.accent} bold>
+              ⏵⏵ auto mode on
+            </Text>
+            <Text color={colors.dim}> (shift+tab to cycle)</Text>
           </>
-        ) : null}
+        ) : (
+          <>
+            <Text color={colors.muted}>permissions: ask</Text>
+            <Text color={colors.dim}> (shift+tab to cycle)</Text>
+          </>
+        )}
         <Text color={colors.dim}> · </Text>
-        <Text color={permissionMode === "auto" ? colors.warn : colors.muted}>
-          {permissionMode === "auto" ? "auto-approve" : "ask"}
-        </Text>
+        <Text color={colors.accentSoft}>◉ {shortThink}</Text>
       </Text>
-      <Text color={colors.dim}>
-        {isBusy ? "Esc to stop · type to queue" : "/help · Shift+↵ · Ctrl+C"}
+      <Text>
+        {isBusy ? (
+          <Text color={colors.muted}>esc to interrupt · type to queue</Text>
+        ) : (
+          <>
+            <Text color={colors.secondary}>{modelId}</Text>
+            <Text color={colors.dim}> · </Text>
+            <Text color={colors.muted}>{providerLabel}</Text>
+            {ctxPct > 0 ? (
+              <>
+                <Text color={colors.dim}> · </Text>
+                <Text color={ctxColor}>ctx {ctxPct}%</Text>
+              </>
+            ) : null}
+          </>
+        )}
       </Text>
     </Box>
   );
