@@ -1,6 +1,61 @@
 export type ThemeMode = "auto" | "dark" | "light";
 export type ResolvedTheme = "dark" | "light";
 
+export interface InkColors {
+  accent: string;
+  accentSoft: string;
+  strong: string;
+  primary: string;
+  secondary: string;
+  muted: string;
+  dim: string;
+  border: string;
+  borderFocus: string;
+  ok: string;
+  err: string;
+  warn: string;
+  selectedBg: string;
+  selectedFg: string;
+}
+
+const DARK_INK_COLORS: InkColors = {
+  accent: "#D97757",
+  accentSoft: "#E89B82",
+  strong: "#FAFAFC",
+  primary: "#E8EAEE",
+  secondary: "#A1A8B3",
+  muted: "#767C88",
+  dim: "#585E6A",
+  border: "#383D49",
+  borderFocus: "#D97757",
+  ok: "#4ADE80",
+  err: "#F87171",
+  warn: "#FBBF24",
+  selectedBg: "#2C303A",
+  selectedFg: "#FAFAFC",
+};
+
+const LIGHT_INK_COLORS: InkColors = {
+  accent: "#C45A38",
+  accentSoft: "#B04E2E",
+  strong: "#0F1014",
+  primary: "#202228",
+  secondary: "#525862",
+  muted: "#727884",
+  dim: "#949AA6",
+  border: "#D4D8E0",
+  borderFocus: "#C45A38",
+  ok: "#15803D",
+  err: "#CD2B31",
+  warn: "#B45309",
+  selectedBg: "#EBE4E0",
+  selectedFg: "#0F1014",
+};
+
+export function getInkColors(theme: ResolvedTheme = getResolvedTheme()): InkColors {
+  return theme === "light" ? LIGHT_INK_COLORS : DARK_INK_COLORS;
+}
+
 interface ThemePalette {
   accent: string;
   accentBold: string;

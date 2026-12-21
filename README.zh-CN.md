@@ -56,12 +56,14 @@
 
 ---
 
-## Monolith Editorial 终端体验
+## React 19 + Ink 8 终端体验
+
+`@mosen/cli`（`mosen`）基于与 Claude Code / Gemini CLI 同款的 **React 19 + Ink 8（Yoga Flexbox）差分渲染架构** 构建，并通过按需拆包让 `--version` 与 `-p` 无头模式完全不加载 React/Yoga（冷启动 `~51 ms`）：
 
 <p align="center">
-  <img src="./docs/mosen-cli-preview.png" alt="Mosen Code CLI — Monolith Editorial 深浅双主题界面" width="100%" />
+  <img src="./docs/mosen-cli-preview.png" alt="Mosen Code CLI v0.3 — React 19 + Ink 8 深浅双主题界面" width="100%" />
   <br />
-  <sub><strong>深色暖曜石 &amp; 浅色暖纸双主题</strong> —— 零方框刊头、左侧 <code>▌</code> 引文对话流、等宽右对齐工具时间线（流式抢跑 <code>⚡</code> 标亮）、无右边框可复制语法高亮代码、中文双宽精确对齐表格、真实 LCS Hunk Diff 审批卡与键入 <code>/</code> 实时下拉命令面板。</sub>
+  <sub><strong>深色 &amp; 浅色双主题 React + Ink 8 界面</strong> —— <code>&lt;Static&gt;</code> 原生滚屏历史、就地刷新的并发工具卡片（流式抢跑 <code>⚡</code> 标亮）、永不消失的圆角常驻输入框与生成期提前排队、括号粘贴自动折叠（<code>?2004h</code>）、同步帧零闪烁（<code>?2026h</code>）、<code>Shift+Enter</code> 多行编辑、LCS Hunk Diff 审批弹窗与常驻底栏。</sub>
 </p>
 
 ---

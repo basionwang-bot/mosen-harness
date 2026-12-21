@@ -52,19 +52,20 @@ In real-world multi-turn coding and production agents, **60–80% of end-to-end 
 
 ---
 
-## Monolith Editorial CLI
+## React 19 + Ink 8 Terminal UI
 
-`@mosen/cli` (`mosen`) pairs Mosen Harness v2 with a **box-less Swiss editorial terminal interface** calibrated for both Dark (Obsidian + Warm Clay `#D97757`) and Light (Warm Paper + Deep Terracotta `#C45A38`) terminals.
+`@mosen/cli` (`mosen`) pairs Mosen Harness v2 with a **real React 19 + Ink 8 (Yoga Flexbox) differential TUI** — the same battle-tested terminal UI foundation behind Claude Code and Gemini CLI, plus code-split lazy loading so headless `--version` and `-p` commands never load React/Yoga (`~51 ms` cold start).
 
 <p align="center">
-  <img src="./docs/mosen-cli-preview.png" alt="Mosen Code CLI — Monolith Editorial UI in Dark and Light modes" width="100%" />
+  <img src="./docs/mosen-cli-preview.png" alt="Mosen Code CLI v0.3 — React 19 + Ink 8 TUI in Dark and Light modes" width="100%" />
   <br />
-  <sub><strong>Dark &amp; Light Monolith Editorial UI</strong> — zero-box masthead, signature <code>▌</code> prompt rail, tabular speculative tool timeline (<code>⚡</code>), syntax-highlighted copy-friendly code blocks, CJK-aligned Markdown tables, real LCS hunk diffs, and live <code>/</code> command popover.</sub>
+  <sub><strong>Dark &amp; Light React + Ink 8 TUI</strong> — <code>&lt;Static&gt;</code> native scrollback history, in-place updating tool cards (<code>⚡</code> speculative markers), always-mounted rounded bottom composer with type-ahead queueing, bracketed paste folding (<code>?2004h</code>), synchronized frames (<code>?2026h</code>), Kitty <code>Shift+Enter</code> multiline, LCS hunk-diff modals, and persistent bottom status bar.</sub>
 </p>
 
-- **Zero-friction slash workflow**: Type `/` to open a live interactive command popover (`↑↓` select, `Tab` complete, `Enter` run); `/model` opens a scrollable, type-to-filter model picker; `/theme <auto|dark|light>` switches terminal palettes on the fly.
+- **Zero-flicker interactive feel**: Ink 8 incremental rendering (`?2026h` synchronized output) + `<Static>` scrollback + automatic `SIGWINCH` resize reflow.
+- **Always-mounted composer & type-ahead queue**: The rounded input box and status bar never vanish while Mosen works; keep typing your next prompt to queue it automatically, paste large code blocks safely (`[Pasted #1 · 42 lines]`), or hit `Esc` to abort mid-stream.
+- **Declarative modals & live `/` menu**: Type `/` for a live slash command menu (`↑↓` / `Tab` / `Enter`); `/model` opens a scrollable type-to-filter picker; `/theme <auto|dark|light>` adapts cleanly to Dark & Light terminals.
 - **Claude Code-compatible configuration**: Works out of the box with `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY` (+ `ANTHROPIC_BASE_URL`), `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, or `~/.mosen/settings.json`.
-- **Transparent Harness Telemetry**: Every turn displays compact timing, token usage, context fill (`ctx %`), and speculative overlap savings (`⚡2 early -184ms`); inspect cumulative session savings anytime via `/metrics`.
 
 ---
 

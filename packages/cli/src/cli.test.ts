@@ -5,6 +5,7 @@ import type { AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { LoopStreamFn } from "@mosen/harness";
 import { MosenAgentLoop } from "@mosen/harness";
+import { renderToString } from "ink";
 import { describe, expect, it } from "vitest";
 import { resolveCliConfig } from "./config.js";
 import { FileToolOutputStore } from "./session.js";
@@ -12,6 +13,7 @@ import {
   computeDiffStats,
   detectTerminalTheme,
   displayWidth,
+  getInkColors,
   renderSimpleDiff,
   renderToolRow,
   renderUserQuote,
@@ -19,6 +21,7 @@ import {
   stripAnsi,
 } from "./theme.js";
 import { createCliTools, isDangerousCommand } from "./tools.js";
+import { HistoryItemView, StatusBar } from "./tui/TurnViews.js";
 
 const FIXTURE_MODEL: Model<any> = {
   id: "cli-fixture",
@@ -166,6 +169,47 @@ describe("@mosen/cli core modules", () => {
     expect(detectTerminalTheme({ MOSEN_THEME: "dark" })).toBe("dark");
     expect(isDangerousCommand("rm -rf /")).toBe(true);
     expect(isDangerousCommand("pnpm test")).toBe(false);
+
+    // Real React + Ink 8 Flexbox renderToString check
+    const colors = getInkColors("dark");
+    const bannerStr = stripAnsi(
+      renderToString(
+        HistoryItemView({
+          entry: {
+            id: "h-0",
+            kind: "banner",
+            version: "0.3.0",
+            modelId: "gpt-6.2-sol",
+            provider: "anthropic",
+            thinkingLevel: "medium",
+            cwdDisplay: "~/workspace/mosen-harness",
+            branch: "main",
+            dirty: true,
+          },
+          colors,
+          width: 84,
+        }),
+      ),
+    );
+    expect(bannerStr).toContain("Mosen Code");
+    expect(bannerStr).toContain("v0.3.0");
+    expect(bannerStr).toContain("Mosen Harness v2");
+
+    const statusStr = stripAnsi(
+      renderToString(
+        StatusBar({
+          modelId: "gpt-6.2-sol",
+          thinkingLevel: "medium",
+          permissionMode: "ask",
+          ctxPct: 14,
+          isBusy: false,
+          colors,
+          width: 84,
+        }),
+      ),
+    );
+    expect(statusStr).toContain("gpt-6.2-sol");
+    expect(statusStr).toContain("ctx 14%");
   });
 
   it("executes local read/edit/grep tools and runs speculative read_file inside MosenAgentLoop", async () => {

@@ -1,6 +1,6 @@
 import type { LoopThinkingLevel } from "@mosen/harness";
-import { CLI_VERSION, runMosenCli } from "./app.js";
 import type { CliConfigOverrides } from "./config.js";
+import { CLI_VERSION, runPrintMode } from "./print.js";
 import type { ThemeMode } from "./theme.js";
 
 function printHelp(): void {
@@ -24,7 +24,7 @@ Options:
 
 Environment variables (Claude Code-compatible):
   DEEPSEEK_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEY
-  ANTHROPIC_BASE_URL / OPENAI_BASE_URL / MOSEN_BASE_URL / MOSEN_MODEL / MOSEN_THINKING
+  ANTHROPIC_BASE_URL / OPENAI_BASE_URL / MOSEN_BASE_URL / MOSEN_MODEL / MOSEN_THINKING / MOSEN_THEME
 
 Settings files:
   ~/.mosen/settings.json, ./.mosen/settings.json, ./.mosen/settings.local.json
@@ -98,7 +98,6 @@ function parseArgs(argv: readonly string[]): {
     positional.push(arg);
   }
 
-  // If positional prompt passed without -p and stdin is non-TTY, treat as single-shot prompt
   if (!printPrompt && positional.length > 0) {
     printPrompt = positional.join(" ");
   }
@@ -117,9 +116,34 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const exitCode = await runMosenCli({
+  // Headless print mode (zero React/Ink/Yoga load — preserves ~100ms cold start)
+  if (parsed.printPrompt || !process.stdin.isTTY) {
+    let prompt = parsed.printPrompt;
+    if (!prompt && !process.stdin.isTTY) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      }
+      prompt = Buffer.concat(chunks).toString("utf8").trim();
+    }
+    if (!prompt) {
+      printHelp();
+      process.exit(0);
+    }
+    const code = await runPrintMode({
+      cwd: process.cwd(),
+      prompt,
+      continueLatest: parsed.continueLatest,
+      resumeId: parsed.resumeId,
+      overrides: parsed.overrides,
+    });
+    process.exit(code);
+  }
+
+  // Interactive React + Ink 8 TUI (lazy-loaded only in interactive sessions)
+  const { launchInteractiveTui } = await import("./tui/index.js");
+  const exitCode = await launchInteractiveTui({
     cwd: process.cwd(),
-    printPrompt: parsed.printPrompt,
     continueLatest: parsed.continueLatest,
     resumeId: parsed.resumeId,
     overrides: parsed.overrides,

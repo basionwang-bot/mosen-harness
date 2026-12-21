@@ -1,7 +1,7 @@
 {
   "name": "@mosen/cli",
-  "version": "0.2.0",
-  "description": "Mosen Code — fast Claude Code-style terminal coding agent powered by @mosen/harness",
+  "version": "0.3.0",
+  "description": "Mosen Code \u2014 fast Claude Code-style terminal coding agent powered by @mosen/harness",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
@@ -14,13 +14,18 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/cli.mjs --banner:js=\"import { createRequire as __mosenCreateRequire } from 'node:module'; const require = __mosenCreateRequire(import.meta.url);\"",
+    "build": "rm -rf dist && esbuild src/index.ts --bundle --splitting --platform=node --format=esm --target=node22 --outdir=dist --out-extension:.js=.mjs --entry-names=cli --chunk-names=chunks/[name]-[hash] --jsx=automatic --alias:react-devtools-core=./src/tui/noop-devtools.ts --banner:js=\"import { createRequire as __mosenCreateRequire } from 'node:module'; const require = __mosenCreateRequire(import.meta.url);\"",
     "check": "tsc --noEmit -p tsconfig.json",
     "start": "node ./bin/mosen.mjs",
     "test": "vitest run src/cli.test.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.10.0",
-    "@mosen/harness": "workspace:*"
+    "@mosen/harness": "workspace:*",
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0"
   }
 }
